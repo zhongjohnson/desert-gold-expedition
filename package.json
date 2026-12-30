@@ -1,0 +1,13 @@
+{
+  "name": "desert-gold-expedition",
+  "version": "1.0.0",
+  "description": "沙海金途 —— 基于沙漠掘金沙盘规则的多人在线网页游戏",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/engine.test.js && node test/online.test.js"
+  },
+  "engines": { "node": ">=16" },
+  "license": "UNLICENSED",
+  "private": true
+}

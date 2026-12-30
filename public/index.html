@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>沙海金途 · 多人沙漠掘金沙盘</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 24l4-9h16l4 9z' fill='%23d39e00'/%3E%3Cpath d='M8 15l3-6h10l3 6z' fill='%23ffd54a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="sky"></div>
+
+<!-- ============ 首页 ============ -->
+<section id="screen-home" class="screen active">
+  <canvas id="home-bg"></canvas>
+  <div class="home-card">
+    <div class="logo">
+      <div class="logo-sun"></div>
+      <h1>沙海金途</h1>
+      <div class="logo-sub">THE DESERT GOLD EXPEDITION · 沙漠掘金团队沙盘</div>
+    </div>
+    <label class="field"><span>你的昵称</span><input id="in-name" maxlength="12" placeholder="例如：骆驼客老王"></label>
+    <div class="home-actions">
+      <button id="btn-create" class="btn gold big">创建房间</button>
+      <div class="join-row">
+        <input id="in-code" maxlength="4" placeholder="房间号" autocomplete="off">
+        <button id="btn-join" class="btn big">加入房间</button>
+      </div>
+    </div>
+    <div class="home-links">
+      <button class="link" data-open="rules">📜 游戏规则</button>
+      <span class="conn-state" id="conn-state">连接中…</span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 大厅 ============ -->
+<section id="screen-lobby" class="screen">
+  <header class="lobby-head">
+    <div class="brand-sm">沙海金途</div>
+    <div class="room-code">房间号 <b id="lobby-code">----</b> <button class="btn tiny" id="btn-copy">复制邀请链接</button></div>
+    <div class="head-tools">
+      <button class="btn tiny ghost" data-open="rules">规则</button>
+      <button class="btn tiny ghost sound-toggle" data-sound="music">🎵</button>
+      <button class="btn tiny ghost sound-toggle" data-sound="sfx">🔊</button>
+      <button class="btn tiny ghost" id="btn-leave">离开</button>
+    </div>
+  </header>
+  <div class="lobby-body">
+    <div class="panel lobby-teams">
+      <h2>探险队伍 <small>组成团队，共同决策</small></h2>
+      <div id="team-list" class="team-grid"></div>
+      <div class="new-team">
+        <input id="in-team" maxlength="12" placeholder="新队伍名称">
+        <button id="btn-new-team" class="btn gold">组建新队伍</button>
+        <button id="btn-spectate" class="btn ghost">只观战 / 担任主持人</button>
+      </div>
+      <div id="unassigned" class="unassigned"></div>
+    </div>
+    <div class="panel lobby-settings">
+      <h2>远征规则 <small id="settings-hint"></small></h2>
+      <div id="settings-form" class="settings-form"></div>
+      <button id="btn-start" class="btn gold big wide">🐪 开始远征</button>
+      <p class="muted small" id="start-hint"></p>
+    </div>
+    <div class="panel lobby-chat chat-panel">
+      <h2>营地闲聊</h2>
+      <div class="chat-log" id="lobby-chat-log"></div>
+      <form class="chat-form" data-scope="room"><input maxlength="300" placeholder="说点什么…"><button class="btn">发送</button></form>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 游戏 ============ -->
+<section id="screen-game" class="screen">
+  <header class="topbar">
+    <div class="brand-sm">沙海金途</div>
+    <div class="day-box">
+      <div class="day-num">第 <b id="g-day">1</b> 天 <span class="muted">/ <span id="g-total">25</span></span></div>
+      <div class="day-bar"><div id="g-daybar"></div></div>
+    </div>
+    <div class="weather-strip" id="weather-strip"></div>
+    <div class="timer" id="g-timer"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="track"/><circle cx="20" cy="20" r="17" class="prog" id="timer-prog"/></svg><span id="timer-text">--</span></div>
+    <div class="head-tools">
+      <span class="room-chip">房间 <b id="g-code"></b></span>
+      <button class="btn tiny ghost" data-open="rules">规则</button>
+      <button class="btn tiny ghost sound-toggle" data-sound="music">🎵</button>
+      <button class="btn tiny ghost sound-toggle" data-sound="sfx">🔊</button>
+    </div>
+  </header>
+  <main class="game-main">
+    <div class="map-wrap" id="map-wrap">
+      <canvas id="map"></canvas>
+      <div class="tooltip" id="tooltip"></div>
+      <div class="map-hint" id="map-hint"></div>
+    </div>
+    <aside class="side" id="side">
+      <div id="side-content"></div>
+      <div class="panel chat-panel game-chat">
+        <div class="tabs">
+          <button class="tab active" data-tab="log">远征日志</button>
+          <button class="tab" data-tab="team">队内频道</button>
+          <button class="tab" data-tab="room">全体频道</button>
+        </div>
+        <div class="tab-body" data-body="log"><div class="journal" id="journal"></div></div>
+        <div class="tab-body hidden" data-body="team"><div class="chat-log" id="team-chat-log"></div><form class="chat-form" data-scope="team"><input maxlength="300" placeholder="与队友商量…"><button class="btn">发送</button></form></div>
+        <div class="tab-body hidden" data-body="room"><div class="chat-log" id="room-chat-log"></div><form class="chat-form" data-scope="room"><input maxlength="300" placeholder="对所有人说…"><button class="btn">发送</button></form></div>
+      </div>
+    </aside>
+  </main>
+</section>
+
+<!-- ============ 弹层 ============ -->
+<div class="modal" id="modal-day"><div class="modal-card day-card" id="day-card"></div></div>
+<div class="modal" id="modal-end"><div class="modal-card end-card" id="end-card"></div></div>
+<div class="modal" id="modal-rules"><div class="modal-card rules-card"><button class="close" data-close>×</button><div id="rules-content"></div></div></div>
+<div class="modal" id="modal-confirm"><div class="modal-card confirm-card"><p id="confirm-text"></p><div class="row"><button class="btn ghost" id="confirm-no">取消</button><button class="btn gold" id="confirm-yes">确定</button></div></div></div>
+<div id="toasts"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
