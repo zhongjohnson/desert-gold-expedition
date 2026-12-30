@@ -1,10 +1,12 @@
 'use strict';
 // 游戏引擎自测：node test/engine.test.js
 const assert = require('assert');
-const { Game } = require('../server/game');
+const { Game: BaseGame } = require('../server/game');
 const { buildRules } = require('../server/rules');
 const { getBuiltin, listBuiltin, validateMap } = require('../server/map');
 const MAP = getBuiltin('classic');
+// 以下大部分用例基于「王陵捷径」地图的坐标
+class Game extends BaseGame { constructor(r, t, rng = Math.random, map = MAP) { super(r, t, rng, map); } }
 
 function bfsPath(from, to, avoidTomb) {
   const key = p => p.c + ',' + p.r;
@@ -142,6 +144,15 @@ test('内置地图均有效，且能在推荐天数内往返', () => {
     const g = new Game(buildRules({ totalDays: m.days }), [{ id: 'a', name: 'A', color: '#f00' }], Math.random, getBuiltin(m.id));
     assert.deepStrictEqual(g.team('a').pos, m.base);
   }
+});
+
+test('默认地图为驼铃古道：王陵捷径 6 天，东西两线绕行', () => {
+  const g = new BaseGame(buildRules(), [{ id: 'a', name: 'A', color: '#f00' }]);
+  assert.strictEqual(g.map.id, 'caravan');
+  assert.strictEqual(listBuiltin()[0].id, 'caravan');
+  assert.strictEqual(g.map.stats.shortest, 6);
+  assert.ok(g.map.stats.avoidTomb >= 11);
+  assert.deepStrictEqual(g.map.base, { c: 7, r: 7 });
 });
 
 test('自定义地图校验', () => {

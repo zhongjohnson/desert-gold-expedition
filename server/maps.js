@@ -6,6 +6,22 @@
  */
 const BUILTIN_MAPS = [
   {
+    id: 'caravan',
+    name: '驼铃古道',
+    desc: '大本营在东南、金山在西北。中路穿越王陵约 6 天，绕开王陵约 7 天。',
+    days: 25,
+    layout: [
+      '##...V.',
+      '#.M#..#',
+      'O.M#O..',
+      '...T..#',
+      '#VTT...',
+      'V.O...B',
+      '#V...V.',
+      '.VV.V.#',
+    ],
+  },
+  {
     id: 'classic',
     name: '王陵捷径',
     desc: '经典布局：中路穿越王陵单程 8 天，北走村庄、南走绿洲约 11 天。',
@@ -84,6 +100,6 @@ const BUILTIN_MAPS = [
   },
 ];
 
-const DEFAULT_MAP_ID = 'classic';
+const DEFAULT_MAP_ID = 'caravan';
 
 module.exports = { BUILTIN_MAPS, DEFAULT_MAP_ID };
