@@ -1,7 +1,7 @@
 'use strict';
 const { Game } = require('./game');
 const { buildRules, flattenSettings, SETTING_FIELDS, BOOL_FIELDS } = require('./rules');
-const MAP = require('./map');
+const { getBuiltin, listBuiltin, validateMap, DEFAULT_MAP_ID } = require('./map');
 
 const TEAM_COLORS = ['#e8524a', '#3d8fe0', '#43b05c', '#f0a92b', '#9b5de5', '#1fb5a8', '#ec6fb0', '#8d6e63'];
 const MAX_TEAMS = 8;
@@ -22,6 +22,8 @@ class Room {
     this.players = new Map();     // pid -> { pid, name, teamId, conn }
     this.teams = [];              // 大厅中的队伍 { id, name, color }
     this.settings = flattenSettings(buildRules());
+    this.mapId = DEFAULT_MAP_ID;   // 内置地图 id，或 'custom'
+    this.customMap = null;          // 主持人上传的自定义地图（GameMap）
     this.game = null;
     this.chat = [];               // { id, scope, teamId, from, name, text, ts }
     this.deadline = 0;
@@ -102,13 +104,51 @@ class Room {
     return null;
   }
 
+  currentMap() {
+    if (this.game) return this.game.map;
+    if (this.mapId === 'custom' && this.customMap) return this.customMap;
+    return getBuiltin(this.mapId);
+  }
+
+  _applyMapDays(map) {
+    if (map.days) this.settings = flattenSettings(buildRules({ ...this.settings, totalDays: map.days }));
+  }
+
+  selectMap(pid, id) {
+    if (pid !== this.hostPid) return '只有主持人可以选择地图';
+    if (this.phase !== 'lobby') return '游戏开始后无法更换地图';
+    if (id === 'custom') {
+      if (!this.customMap) return '还没有上传自定义地图';
+      this.mapId = 'custom';
+    } else {
+      if (!listBuiltin().some(m => m.id === id)) return '地图不存在';
+      this.mapId = id;
+    }
+    const map = this.currentMap();
+    this._applyMapDays(map);
+    this.systemChat(`主持人选择了地图「${map.name}」`);
+    return null;
+  }
+
+  uploadMap(pid, def) {
+    if (pid !== this.hostPid) return '只有主持人可以上传地图';
+    if (this.phase !== 'lobby') return '游戏开始后无法更换地图';
+    const res = validateMap({ ...(def || {}), id: 'custom' });
+    if (res.error) return res.error;
+    this.customMap = res.map;
+    this.mapId = 'custom';
+    this._applyMapDays(res.map);
+    this.systemChat(`主持人启用了自定义地图「${res.map.name}」`);
+    return null;
+  }
+
   start(pid) {
     if (pid !== this.hostPid) return '只有主持人可以开始游戏';
     if (this.phase !== 'lobby') return '游戏已经开始';
     const teams = this.teams.filter(t => [...this.players.values()].some(p => p.teamId === t.id));
     if (!teams.length) return '至少需要一支有成员的队伍';
     this.rules = buildRules(this.settings);
-    this.game = new Game(this.rules, teams);
+    this.game = new Game(this.rules, teams, Math.random, this.currentMap());
     this.systemChat(`远征开始！${teams.length} 支队伍从大本营出发，期限 ${this.rules.totalDays} 天。`);
     this.broadcast({ t: 'started' });
     this._armTimer();
@@ -187,6 +227,7 @@ class Room {
       players: [...this.players.values()].map(x => ({ pid: x.pid, name: x.name, teamId: x.teamId, online: !!x.conn })),
       teams: this.teams.map(t => ({ ...t })),
       settings: this.settings,
+      mapId: this.game ? this.game.map.id : this.mapId, map: this.currentMap().publicMap(),
     };
     const game = this.game ? this.game.viewFor(p.teamId, isHost && !p.teamId) : null;
     return {
@@ -211,7 +252,7 @@ function handle(conn, raw) {
 
   if (m.t === 'hello') {
     conn.pid = clean(m.pid, 40) || ('p' + Math.random().toString(36).slice(2, 12));
-    conn.send({ t: 'hello', pid: conn.pid, map: MAP.publicMap(), fields: { numbers: SETTING_FIELDS, bools: BOOL_FIELDS }, rules: buildRules() });
+    conn.send({ t: 'hello', pid: conn.pid, maps: listBuiltin(), fields: { numbers: SETTING_FIELDS, bools: BOOL_FIELDS }, rules: buildRules() });
     // 尝试自动回到之前的房间
     const code = clean(m.room, 8).toUpperCase();
     const room = rooms.get(code);
@@ -257,6 +298,8 @@ function handle(conn, raw) {
     case 'team_create': err = room.createTeam(p.pid, m.name); break;
     case 'team_join': err = room.joinTeam(p.pid, m.teamId ?? null); break;
     case 'settings': err = room.updateSettings(p.pid, m.settings || {}); break;
+    case 'map_select': err = room.selectMap(p.pid, String(m.id || '')); break;
+    case 'map_upload': err = room.uploadMap(p.pid, m.map); break;
     case 'start': err = room.start(p.pid); break;
     case 'lobby': err = room.backToLobby(p.pid); break;
     case 'force': if (p.pid !== room.hostPid) err = '只有主持人可以操作'; else { room.resolve(); return; } break;

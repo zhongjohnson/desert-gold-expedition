@@ -1,6 +1,7 @@
 // 沙海金途 —— 客户端主程序
 import { SoundEngine } from './audio.js';
-import { MapView, ICONS, drawCamel } from './render.js';
+import { MapView, ICONS, drawCamel, drawThumb } from './render.js';
+import { MapEditor } from './editor.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -70,13 +71,16 @@ function onMsg(m) {
   switch (m.t) {
     case 'hello':
       S.pid = m.pid; tabStore.set('dg_pid', m.pid);
-      S.map = m.map; S.fields = m.fields; S.defaultRules = m.rules;
-      mapView.setMap(m.map);
+      S.maps = m.maps; S.fields = m.fields; S.defaultRules = m.rules;
       break;
     case 'state': {
       const prevRoom = S.state?.room?.code;
       S.state = m; S.clockOffset = m.now - Date.now();
       tabStore.set('dg_room', m.room.code);
+      {
+        const mp = m.room.map, sig = mp.id + ':' + mp.layout.join('/');
+        if (sig !== S.mapSig) { S.mapSig = sig; S.map = mp; mapView.setMap(mp); lobbyMap.setMap(mp); S.mapListSig = null; }
+      }
       if (prevRoom !== m.room.code) { S.chat = []; S.settingsFor = null; S.endShown = null; }
       render();
       break;
@@ -91,6 +95,7 @@ function onMsg(m) {
       else if (m.of === 'water') sound.water();
       else if (m.of === 'lock') { /* 由状态决定 */ }
       else if (m.of === 'finish') sound.victory();
+      else if (m.of === 'map_upload') { sound.coin(); toast('自定义地图已应用到房间', 'good'); $('#modal-editor').classList.remove('show'); }
       else sound.click();
       break;
     case 'kicked': toast(m.msg, 'err'); S.state = null; showScreen('home'); break;
@@ -163,6 +168,7 @@ function renderLobby(st) {
   $('#unassigned').innerHTML = free.length ? `观战 / 主持：${free.map(p => (p.pid === room.hostPid ? '👑' : '') + esc(p.name)).join('、')}` : '';
   $('#settings-hint').textContent = me.isHost ? '你是主持人，可调整规则' : `由主持人 ${host ? host.name : ''} 设定`;
   buildSettings(st);
+  renderMapPanel(st);
   const startBtn = $('#btn-start');
   const ready = room.teams.some(t => room.players.some(p => p.teamId === t.id));
   startBtn.classList.toggle('hidden', !me.isHost);
@@ -170,6 +176,25 @@ function renderLobby(st) {
   $('#start-hint').textContent = me.isHost
     ? (ready ? (me.teamId ? '你将以队员身份参赛。' : '你未加入队伍，将以主持人身份观看全部队伍（上帝视角）。') : '至少需要一支有成员的队伍。')
     : '等待主持人开始远征…';
+}
+
+function renderMapPanel(st) {
+  const { room, me } = st, cur = room.map, s = cur.stats;
+  $('#lobby-map-hint').textContent = me.isHost ? '点击下方地图切换，或用编辑器自制' : '由主持人选择';
+  $('#map-meta').innerHTML = `<div class="mname">${esc(cur.name)}${room.mapId === 'custom' ? ' <span class="muted small">（自定义）</span>' : ''}</div>
+    <div class="muted">${esc(cur.desc || '')}</div>
+    <div class="chips"><span>单程最短 ${s.shortest} 天</span>${s.tombs ? `<span>绕开王陵 ${s.avoidTomb != null ? s.avoidTomb + ' 天' : '无路'}</span>` : ''}
+    <span>村庄 ${s.villages}</span><span>绿洲 ${s.oases}</span><span>王陵 ${s.tombs} 格</span><span>大山 ${s.mountains} 格</span>${cur.days ? `<span>推荐 ${cur.days} 天</span>` : ''}</div>`;
+  const cards = S.maps.map(m => ({ ...m, sel: room.mapId === m.id }));
+  if (room.mapId === 'custom') cards.push({ ...cur, id: 'custom', sel: true });
+  const sig = cards.map(c => c.id + (c.sel ? '*' : '')).join(',') + me.isHost + S.mapSig;
+  if (sig === S.mapListSig) return;
+  S.mapListSig = sig;
+  const list = $('#map-list');
+  list.innerHTML = cards.map(c => `<button class="map-card ${c.sel ? 'sel' : ''} ${me.isHost && !c.sel ? 'can' : ''}" data-act="map-pick" data-id="${c.id}" title="${esc(c.desc || '')}">
+    <canvas></canvas><div class="n">${esc(c.name)}</div><div class="d">单程 ${c.stats.shortest} 天${c.days ? ' · 推荐 ' + c.days + ' 天' : ''}</div></button>`).join('');
+  list.querySelectorAll('canvas').forEach((cv, i) => drawThumb(cv, cards[i]));
+  $('#btn-edit-current').textContent = me.isHost ? '✎ 编辑当前地图' : '✎ 以当前地图为模板';
 }
 
 function buildSettings(st) {
@@ -555,6 +580,13 @@ function updateSoundButtons() {
 
 /* ============================ 事件绑定 ============================ */
 const mapView = new MapView($('#map'));
+const lobbyMap = new MapView($('#lobby-map'));
+const editor = new MapEditor({
+  builtins: () => S.maps || [],
+  canApply: () => !!(S.state?.me?.isHost && S.state.room.phase === 'lobby'),
+  onApply: def => send({ t: 'map_upload', map: def }),
+  toast,
+});
 mapView.onTileClick = tile => {
   const t = myTeam(), g = S.state?.game;
   if (!t || !g || t.status !== 'active' || g.phase !== 'planning') return;
@@ -632,6 +664,7 @@ document.addEventListener('click', async e => {
     case 'force': if (await confirmBox('立即结算今天？未锁定的队伍将按当前计划执行。')) send({ t: 'force' }); break;
     case 'lobby': send({ t: 'lobby' }); $('#modal-end').classList.remove('show'); break;
     case 'show-end': showEnd(); break;
+    case 'map-pick': if (S.state?.me?.isHost && !el.classList.contains('sel')) send({ t: 'map_select', id: el.dataset.id }); break;
   }
 });
 
@@ -663,6 +696,13 @@ $('#btn-new-team').onclick = () => { send({ t: 'team_create', name: $('#in-team'
 $('#in-team').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btn-new-team').click(); });
 $('#btn-spectate').onclick = () => send({ t: 'team_join', teamId: null });
 $('#btn-start').onclick = () => send({ t: 'start' });
+$('#btn-editor').onclick = () => {
+  editor.open({ name: '我的地图', desc: '', layout: ['~........~', '..........', '..........', 'B........M', '..........', '..........', '~........~'] });
+};
+$('#btn-edit-current').onclick = () => {
+  const m = S.state.room.map;
+  editor.open({ name: S.state.room.mapId === 'custom' ? m.name : m.name + '（改）', desc: m.desc, days: m.days || '', layout: m.layout });
+};
 $('#btn-leave').onclick = async () => { if (await confirmBox('确定离开房间吗？')) send({ t: 'leave' }); };
 $('#btn-copy').onclick = () => {
   const url = `${location.origin}/?room=${S.state.room.code}`;

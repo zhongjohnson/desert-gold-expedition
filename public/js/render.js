@@ -266,6 +266,80 @@ function drawCamel(ctx, x, y, s, color, facing, walk, dead, sil = false) {
   ctx.restore();
 }
 
+/* ============================ 地图公共绘制 ============================ */
+function hexNeighbors(c, r) {
+  const d = (r & 1) ? [[1, 0], [-1, 0], [1, -1], [0, -1], [1, 1], [0, 1]] : [[1, 0], [-1, 0], [0, -1], [-1, -1], [0, 1], [-1, 1]];
+  return d.map(([dc, dr]) => [c + dc, r + dr]);
+}
+/** 为地块分配美术变体与地名标签：王陵/大山按连通区域只标注一次，标在区域中心 */
+export function decorateMap(map) {
+  const byKey = new Map(map.tiles.map(t => [t.c + ',' + t.r, t]));
+  const seen = new Set();
+  for (const t of map.tiles) {
+    t.label = false; t.variant = 0;
+    if (t.type === 'base' || t.type === 'village' || t.type === 'oasis') t.label = true;
+  }
+  for (const t of map.tiles) {
+    if ((t.type !== 'tomb' && t.type !== 'mountain') || seen.has(t)) continue;
+    const group = [t]; seen.add(t);
+    for (let i = 0; i < group.length; i++) {
+      for (const [c, r] of hexNeighbors(group[i].c, group[i].r)) {
+        const n = byKey.get(c + ',' + r);
+        if (n && n.type === t.type && !seen.has(n)) { seen.add(n); group.push(n); }
+      }
+    }
+    const cx = group.reduce((a, g) => a + g.c + (g.r & 1) * 0.5, 0) / group.length;
+    const cy = group.reduce((a, g) => a + g.r, 0) / group.length;
+    let best = group[0], bd = Infinity;
+    for (const g of group) { const d = (g.c + (g.r & 1) * 0.5 - cx) ** 2 + ((g.r - cy) * 0.87) ** 2; if (d < bd) { bd = d; best = g; } }
+    best.label = true;
+    if (t.type === 'tomb') { let k = 0; for (const g of group) g.variant = g === best ? 0 : (k++ % 2) + 1; }
+  }
+  return map;
+}
+/** 绘制一块完整地块（裁剪、美术、描边） */
+export function drawTile(ctx, x, y, s, t) {
+  ctx.save();
+  hexPath(ctx, x, y, s * 0.985);
+  ctx.save(); ctx.clip();
+  TILE_ART[t.type](ctx, x, y, s, rng(t.c * 31 + t.r * 17 + 3), t);
+  ctx.restore();
+  hexPath(ctx, x, y, s * 0.985);
+  ctx.lineWidth = Math.max(1, s * 0.03); ctx.strokeStyle = 'rgba(90,48,18,.55)'; ctx.stroke();
+  hexPath(ctx, x, y - s * 0.02, s * 0.9);
+  ctx.lineWidth = Math.max(1, s * 0.02); ctx.strokeStyle = 'rgba(255,240,205,.28)'; ctx.stroke();
+  ctx.restore();
+}
+export function drawLabel(ctx, x, y, s, name) {
+  ctx.save();
+  ctx.font = `bold ${Math.max(9, Math.round(s * 0.24))}px "KaiTi","STKaiti","Microsoft YaHei",serif`;
+  const tw = ctx.measureText(name).width + s * 0.24, th = Math.max(12, s * 0.32);
+  const ly = y + s * 0.6;
+  ctx.fillStyle = 'rgba(48,22,8,.72)'; roundRect(ctx, x - tw / 2, ly - th / 2, tw, th, th / 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,214,120,.6)'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.fillStyle = '#ffe9b8'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(name, x, ly + 1);
+  ctx.restore();
+}
+export { hexPath, SQ3 };
+
+/** 地图缩略图（纯色六边形） */
+const THUMB_COLORS = { desert: '#e7bd78', rock: '#5e4332', base: '#fff3c4', village: '#c97f3f', oasis: '#3aa6cf', tomb: '#9a7088', mountain: '#e0aa1c' };
+export function drawThumb(canvas, map) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = canvas.clientWidth || 160, h = canvas.clientHeight || 100;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const s = Math.min((w - 8) / (SQ3 * (map.cols + 0.5)), (h - 8) / (1.5 * (map.rows - 1) + 2));
+  const ox = (w - SQ3 * s * (map.cols + 0.5)) / 2, oy = (h - (1.5 * (map.rows - 1) + 2) * s) / 2;
+  for (const t of map.tiles) {
+    const x = ox + SQ3 * s * (t.c + 0.5 * (t.r & 1) + 0.5), y = oy + s + 1.5 * s * t.r;
+    hexPath(ctx, x, y, s * 0.94); ctx.fillStyle = THUMB_COLORS[t.type]; ctx.fill();
+    if (t.type === 'base') { ctx.fillStyle = '#d63b2f'; ctx.beginPath(); ctx.arc(x, y, s * 0.4, 0, TAU); ctx.fill(); }
+  }
+}
+
 /* ============================ 地图视图 ============================ */
 export class MapView {
   constructor(canvas) {
@@ -287,8 +361,8 @@ export class MapView {
   setMap(map) {
     this.map = map;
     this.tileByKey = new Map(map.tiles.map(t => [t.c + ',' + t.r, t]));
-    const tombs = map.tiles.filter(t => t.type === 'tomb');
-    tombs.forEach((t, i) => { t.variant = (t.c === 4 && t.r === 3) ? 0 : (i % 2) + 1; });
+    decorateMap(map);
+    this.tokens.clear();
     this._layout();
   }
 
@@ -356,37 +430,9 @@ export class MapView {
     for (const t of this.map.tiles) { const p = this.center(t.c, t.r); hexPath(ctx, p.x, p.y, s * 1.03); ctx.fill(); }
     ctx.restore();
 
-    // 地块
-    for (const t of this.map.tiles) {
-      const p = this.center(t.c, t.r);
-      ctx.save();
-      hexPath(ctx, p.x, p.y, s * 0.985);
-      ctx.save(); ctx.clip();
-      TILE_ART[t.type](ctx, p.x, p.y, s, rng(t.c * 31 + t.r * 17 + 3), t);
-      ctx.restore();
-      hexPath(ctx, p.x, p.y, s * 0.985);
-      ctx.lineWidth = Math.max(1, s * 0.03); ctx.strokeStyle = 'rgba(90,48,18,.55)'; ctx.stroke();
-      hexPath(ctx, p.x, p.y - s * 0.02, s * 0.9);
-      ctx.lineWidth = Math.max(1, s * 0.02); ctx.strokeStyle = 'rgba(255,240,205,.28)'; ctx.stroke();
-      ctx.restore();
-    }
-    // 地名
-    const labels = [];
-    for (const t of this.map.tiles) {
-      if (t.type === 'base' || t.type === 'village' || t.type === 'oasis') labels.push(t);
-      if (t.type === 'tomb' && t.variant === 0) labels.push(t);
-      if (t.type === 'mountain' && t.c === 8 && t.r === 3) labels.push(t);
-    }
-    for (const t of labels) {
-      const p = this.center(t.c, t.r), name = this.map.info[t.type].name;
-      ctx.font = `bold ${Math.round(s * 0.24)}px "KaiTi","STKaiti","Microsoft YaHei",serif`;
-      const tw = ctx.measureText(name).width + s * 0.24, th = s * 0.32;
-      const ly = p.y + s * 0.6;
-      ctx.fillStyle = 'rgba(48,22,8,.72)'; roundRect(ctx, p.x - tw / 2, ly - th / 2, tw, th, th / 2); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,214,120,.6)'; ctx.lineWidth = 1; ctx.stroke();
-      ctx.fillStyle = '#ffe9b8'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(name, p.x, ly + 1);
-    }
+    // 地块与地名
+    for (const t of this.map.tiles) { const p = this.center(t.c, t.r); drawTile(ctx, p.x, p.y, s, t); }
+    for (const t of this.map.tiles) if (t.label) { const p = this.center(t.c, t.r); drawLabel(ctx, p.x, p.y, s, this.map.info[t.type].name); }
     // 罗盘装饰
     const cx = W - 46, cy = H - 46, cr = 30;
     ctx.save(); ctx.globalAlpha = 0.85;

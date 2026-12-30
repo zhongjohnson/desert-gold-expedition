@@ -3,7 +3,8 @@
 const assert = require('assert');
 const { Game } = require('../server/game');
 const { buildRules } = require('../server/rules');
-const MAP = require('../server/map');
+const { getBuiltin, listBuiltin, validateMap } = require('../server/map');
+const MAP = getBuiltin('classic');
 
 function bfsPath(from, to, avoidTomb) {
   const key = p => p.c + ',' + p.r;
@@ -31,7 +32,7 @@ const allSunny = n => '晴'.repeat(n);
 test('初始状态与购买/负重/资金校验', () => {
   const g = new Game(buildRules(), [{ id: 'a', name: 'A', color: '#f00' }]);
   const t = g.team('a');
-  assert.deepStrictEqual(t.pos, MAP.BASE);
+  assert.deepStrictEqual(t.pos, MAP.base);
   assert.strictEqual(t.money, 1000);
   assert.strictEqual(g.buy('a', 'water', 10), null);
   assert.strictEqual(t.money, 750);
@@ -64,7 +65,7 @@ test('沙尘暴：无帐篷无指南针即失败；帐篷原地扎营；指南�
   const g = new Game(rules, [{ id: 'a', name: 'A', color: '#f00' }, { id: 'b', name: 'B', color: '#0f0' }, { id: 'c', name: 'C', color: '#00f' }]);
   for (const id of ['a', 'b', 'c']) { g.buy(id, 'water', 8); g.buy(id, 'food', 20); }
   g.buy('b', 'tent', 1); g.buy('c', 'compass', 2);
-  const path = bfsPath(MAP.BASE, { c: 9, r: 3 }, true);
+  const path = bfsPath(MAP.base, { c: 9, r: 3 }, true);
   for (const id of ['a', 'b', 'c']) g.setPlan(id, { action: 'move', target: path[0] });
   g.resolveDay();
   for (const id of ['a', 'b', 'c']) g.setPlan(id, { action: 'move', target: path[1] });
@@ -85,9 +86,9 @@ test('完整远征：去大山挖金并按时返回大本营', () => {
   const g = new Game(rules, [{ id: 'a', name: 'A', color: '#f00' }]);
   const t = g.team('a');
   const mountain = { c: 8, r: 3 };
-  const go = bfsPath(MAP.BASE, mountain, false);
+  const go = bfsPath(MAP.base, mountain, false);
   assert.ok(go.length <= 9, '王陵捷径单程应不超过 9 天，实际 ' + go.length);
-  const around = bfsPath(MAP.BASE, mountain, true);
+  const around = bfsPath(MAP.base, mountain, true);
   assert.ok(around.length > go.length, '绕行应比穿越王陵远');
   assert.strictEqual(g.buy('a', 'water', 50), null); g.buy('a', 'food', 50);
   assert.strictEqual(g.buy('a', 'compass', 6), null);     // 王陵隔天必有恶劣天气，备指南针穿越
@@ -99,10 +100,10 @@ test('完整远征：去大山挖金并按时返回大本营', () => {
     g.setPlan('a', { action: 'mine' }); g.resolveDay(); mined++;
   }
   assert.ok(t.inv.gold > 0, JSON.stringify({ day: g.day, inv: t.inv }));
-  const back = bfsPath(t.pos, MAP.BASE, false);
+  const back = bfsPath(t.pos, MAP.base, false);
   for (const p of back) { g.setPlan('a', { action: 'move', target: p }); g.resolveDay(); }
   assert.strictEqual(t.status, 'active', t.reason);
-  assert.deepStrictEqual(t.pos, MAP.BASE);
+  assert.deepStrictEqual(t.pos, MAP.base);
   assert.strictEqual(g.finish('a'), null);
   assert.strictEqual(t.status, 'finished');
   assert.strictEqual(t.score, t.money + t.inv.gold * 1000);
@@ -113,7 +114,7 @@ test('完整远征：去大山挖金并按时返回大本营', () => {
 test('期限到时未回大本营判定失败', () => {
   const g = new Game(buildRules({ totalDays: 10, customWeather: allSunny(10) }), [{ id: 'a', name: 'A', color: '#f00' }]);
   g.buy('a', 'water', 15); g.buy('a', 'food', 15);
-  const n = MAP.neighbors(MAP.BASE.c, MAP.BASE.r)[0];
+  const n = MAP.neighbors(MAP.base.c, MAP.base.r)[0];
   g.setPlan('a', { action: 'move', target: n });
   for (let i = 0; i < 10; i++) g.resolveDay();
   assert.strictEqual(g.team('a').status, 'stranded');
@@ -130,6 +131,30 @@ test('神秘老人透露未来天气；王陵隔天恶劣天气', () => {
   assert.strictEqual(Object.keys(f).length, 10);
   assert.strictEqual(f[2], g.weather[2]);
   for (let d = 2; d <= 25; d += 2) assert.notStrictEqual(g.tombWeather[d], 'sunny');
+});
+
+test('内置地图均有效，且能在推荐天数内往返', () => {
+  const list = listBuiltin();
+  assert.ok(list.length >= 5);
+  for (const m of list) {
+    assert.ok(m.stats.shortest != null, m.id);
+    assert.ok(m.stats.shortest * 2 + 3 <= (m.days || 25), `${m.name} 推荐天数不足以往返`);
+    const g = new Game(buildRules({ totalDays: m.days }), [{ id: 'a', name: 'A', color: '#f00' }], Math.random, getBuiltin(m.id));
+    assert.deepStrictEqual(g.team('a').pos, m.base);
+  }
+});
+
+test('自定义地图校验', () => {
+  assert.match(validateMap({ layout: ['....', '..M.', '....'] }).error, /大本营/);
+  assert.match(validateMap({ layout: ['B...', '....', '...B'] }).error, /只能有一个/);
+  assert.match(validateMap({ layout: ['B.#.', '..#M', '..#.'] }).error, /无法到达/);
+  assert.match(validateMap({ layout: ['B..X', '...M', '....'] }).error, /无效字符/);
+  const ok = validateMap({ name: '<b>小图</b>', layout: 'B...\n.O..\n...M' });
+  assert.ok(ok.map, ok.error);
+  assert.strictEqual(ok.map.name, 'b小图/b');
+  assert.strictEqual(ok.map.stats.shortest, 4); // 六边形距离：(0,0)→(3,2)
+  const g = new Game(buildRules(), [{ id: 'a', name: 'A', color: '#f00' }], Math.random, ok.map);
+  assert.strictEqual(g.tileType(g.team('a')), 'base');
 });
 
 console.log(`\n引擎测试通过 ${passed} 项`);

@@ -47,6 +47,7 @@
     </div>
   </header>
   <div class="lobby-body">
+    <div class="lobby-col">
     <div class="panel lobby-teams">
       <h2>探险队伍 <small>组成团队，共同决策</small></h2>
       <div id="team-list" class="team-grid"></div>
@@ -57,16 +58,27 @@
       </div>
       <div id="unassigned" class="unassigned"></div>
     </div>
+    <div class="panel lobby-chat chat-panel">
+      <h2>营地闲聊</h2>
+      <div class="chat-log" id="lobby-chat-log"></div>
+      <form class="chat-form" data-scope="room"><input maxlength="300" placeholder="说点什么…"><button class="btn">发送</button></form>
+    </div>
+    </div>
+    <div class="panel lobby-map">
+      <h2>远征地图 <small id="lobby-map-hint"></small></h2>
+      <div class="map-preview"><canvas id="lobby-map"></canvas></div>
+      <div class="map-meta" id="map-meta"></div>
+      <div class="map-list" id="map-list"></div>
+      <div class="map-tools">
+        <button id="btn-editor" class="btn">🛠 地图编辑器</button>
+        <button id="btn-edit-current" class="btn ghost">✎ 以当前地图为模板</button>
+      </div>
+    </div>
     <div class="panel lobby-settings">
       <h2>远征规则 <small id="settings-hint"></small></h2>
       <div id="settings-form" class="settings-form"></div>
       <button id="btn-start" class="btn gold big wide">🐪 开始远征</button>
       <p class="muted small" id="start-hint"></p>
-    </div>
-    <div class="panel lobby-chat chat-panel">
-      <h2>营地闲聊</h2>
-      <div class="chat-log" id="lobby-chat-log"></div>
-      <form class="chat-form" data-scope="room"><input maxlength="300" placeholder="说点什么…"><button class="btn">发送</button></form>
     </div>
   </div>
 </section>
@@ -115,6 +127,34 @@
 <div class="modal" id="modal-end"><div class="modal-card end-card" id="end-card"></div></div>
 <div class="modal" id="modal-rules"><div class="modal-card rules-card"><button class="close" data-close>×</button><div id="rules-content"></div></div></div>
 <div class="modal" id="modal-confirm"><div class="modal-card confirm-card"><p id="confirm-text"></p><div class="row"><button class="btn ghost" id="confirm-no">取消</button><button class="btn gold" id="confirm-yes">确定</button></div></div></div>
+<div class="modal" id="modal-editor"><div class="modal-card editor-card">
+  <button class="close" data-close>×</button>
+  <div class="ed-head">
+    <h2>🛠 地图编辑器</h2>
+    <input id="ed-name" maxlength="16" placeholder="地图名称">
+    <label class="ed-days">推荐天数 <input id="ed-days" type="number" min="10" max="40" placeholder="推荐天数"></label>
+  </div>
+  <div class="ed-body">
+    <div class="ed-tools">
+      <div class="ed-sec">画笔 <span class="muted small">左键绘制 · 右键擦除 · 数字键切换 · Ctrl+Z 撤销</span></div>
+      <div class="ed-brushes" id="ed-brushes"></div>
+      <div class="ed-sec">画布大小</div>
+      <div class="ed-row"><label>列 <input id="ed-cols" type="number" min="4" max="22"></label><label>行 <input id="ed-rows" type="number" min="3" max="14"></label>
+        <button class="btn tiny ghost" id="ed-fill" title="把空白处全部填成沙漠">填满沙漠</button><button class="btn tiny ghost" id="ed-clear">清空</button><button class="btn tiny ghost" id="ed-undo">↶ 撤销</button></div>
+      <div class="ed-sec">从模板开始</div>
+      <div class="ed-row"><select id="ed-template"></select><button class="btn tiny" id="ed-load">载入</button></div>
+      <div class="ed-sec">地图说明</div>
+      <textarea id="ed-desc" maxlength="80" rows="2" placeholder="给队伍们一点提示，例如：北线补给充足但路远……"></textarea>
+      <div class="ed-status" id="ed-status"></div>
+      <div class="ed-row"><button class="btn tiny" id="ed-save">💾 保存到我的地图</button><button class="btn tiny ghost" id="ed-delete">删除同名</button></div>
+      <div class="ed-sec">分享代码</div>
+      <textarea id="ed-code" rows="3" placeholder="点「复制代码」导出当前地图；或粘贴别人分享的代码后点「导入」"></textarea>
+      <div class="ed-row"><button class="btn tiny" id="ed-export">📋 复制代码</button><button class="btn tiny" id="ed-import">📥 导入</button></div>
+      <button class="btn gold wide" id="ed-apply">✔ 应用到房间</button>
+    </div>
+    <div class="ed-canvas-wrap"><canvas id="ed-canvas"></canvas></div>
+  </div>
+</div></div>
 <div id="toasts"></div>
 
 <script type="module" src="js/app.js"></script>

@@ -1,6 +1,6 @@
 'use strict';
 const { WEATHER, parseCustomWeather } = require('./rules');
-const MAP = require('./map');
+const { getBuiltin } = require('./map');
 
 const SUPPLY_ITEMS = ['water', 'food', 'tent', 'compass'];
 
@@ -25,9 +25,11 @@ class Game {
    * @param {object} rules  buildRules() 的结果
    * @param {Array<{id,name,color}>} teams
    * @param {() => number} rng
+   * @param {import('./map').GameMap} map
    */
-  constructor(rules, teams, rng = Math.random) {
+  constructor(rules, teams, rng = Math.random, map = getBuiltin()) {
     this.rules = rules;
+    this.map = map;
     this.rng = rng;
     this.day = 1;
     this.phase = 'planning';      // planning | ended
@@ -38,7 +40,7 @@ class Game {
     for (const t of teams) {
       this.teams.set(t.id, {
         id: t.id, name: t.name, color: t.color,
-        pos: { ...MAP.BASE }, trail: [{ ...MAP.BASE }],
+        pos: { ...this.map.base }, trail: [{ ...this.map.base }],
         money: rules.startMoney,
         inv: { water: 0, food: 0, gold: 0, relic: 0 },
         tents: [], compasses: [],
@@ -84,7 +86,7 @@ class Game {
   }
 
   weatherAt(pos, day) {
-    const type = MAP.typeAt(pos.c, pos.r);
+    const type = this.map.typeAt(pos.c, pos.r);
     if (type === 'base' && this.rules.baseAlwaysSunny) return 'sunny';
     if (type === 'tomb') return this.tombWeather[day];
     return this.weather[day];
@@ -92,7 +94,7 @@ class Game {
 
   /* ------------------------------ 工具 ------------------------------ */
   team(id) { return this.teams.get(id); }
-  tileType(t) { return MAP.typeAt(t.pos.c, t.pos.r); }
+  tileType(t) { return this.map.typeAt(t.pos.c, t.pos.r); }
 
   weight(t) {
     const it = this.rules.items;
@@ -194,7 +196,7 @@ class Game {
     const action = plan.action;
     if (action === 'move') {
       const target = plan.target && { c: Math.floor(plan.target.c), r: Math.floor(plan.target.r) };
-      if (!target || !MAP.isAdjacent(t.pos, target)) return '只能前往相邻的格子';
+      if (!target || !this.map.isAdjacent(t.pos, target)) return '只能前往相邻的格子';
       t.plan.action = 'move'; t.plan.target = target;
     } else if (action === 'stay') { t.plan.action = 'stay'; t.plan.target = null; }
     else if (action === 'mine') {
@@ -247,7 +249,7 @@ class Game {
       let action = t.plan.action;
       const type = this.tileType(t);
       if (t.lost) { action = 'lost'; res.notes.push('在王陵墓道中迷失方向，原地徘徊了一天'); t.lost = false; }
-      if (action === 'move' && !(t.plan.target && MAP.isAdjacent(t.pos, t.plan.target))) action = 'stay';
+      if (action === 'move' && !(t.plan.target && this.map.isAdjacent(t.pos, t.plan.target))) action = 'stay';
       if (action === 'mine' && type !== 'mountain') action = 'stay';
       if (action === 'oldman' && type !== 'base') action = 'stay';
       res.planned = action;
@@ -309,13 +311,13 @@ class Game {
       if (action === 'move') {
         t.pos = { ...t.plan.target };
         t.trail.push({ ...t.pos });
-        const nt = MAP.typeAt(t.pos.c, t.pos.r);
+        const nt = this.map.typeAt(t.pos.c, t.pos.r);
         if (nt === 'mountain' && type !== 'mountain') res.notes.push('抵达大山！今天休整，明天起可以挖金');
         if (nt === 'village' && type !== 'village') res.notes.push('抵达村庄，可以补给水和食物');
         if (nt === 'oasis' && type !== 'oasis') res.notes.push('抵达绿洲，可以免费取水');
         if (nt === 'tomb' && type !== 'tomb') res.notes.push('进入王陵，此地天气诡谲，务必小心');
         if (nt === 'base' && type !== 'base') res.notes.push('平安回到大本营');
-        if (nt === type || !['mountain', 'village', 'oasis', 'tomb', 'base'].includes(nt)) res.notes.unshift(`驼队跋涉一天，进入${MAP.nameOf(nt)}`);
+        if (nt === type || !['mountain', 'village', 'oasis', 'tomb', 'base'].includes(nt)) res.notes.unshift(`驼队跋涉一天，进入${this.map.nameOf(nt)}`);
       } else if (action === 'mine') {
         const canCarry = Math.floor(this.freeCapacity(t) / R.items.gold.weight);
         const n = Math.min(R.goldPerDay, canCarry);
@@ -330,7 +332,7 @@ class Game {
       } else if (action === 'stay' && !res.used) res.notes.push('原地休整');
 
       // 王陵随机事件
-      if (MAP.typeAt(t.pos.c, t.pos.r) === 'tomb' && this.rng() < R.tombEventChance) {
+      if (this.map.typeAt(t.pos.c, t.pos.r) === 'tomb' && this.rng() < R.tombEventChance) {
         res.event = this._tombEvent(t, res);
       }
       res.to = { ...t.pos };

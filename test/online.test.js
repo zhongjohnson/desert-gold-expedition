@@ -87,7 +87,7 @@ class Client {
     await A.connect(); await B.connect();
     A.send({ t: 'hello', pid: 'pa' }); B.send({ t: 'hello', pid: 'pb' });
     const hello = await A.wait(m => m.t === 'hello'); await B.wait(m => m.t === 'hello');
-    assert.ok(hello.map.tiles.length > 40);
+    assert.ok(hello.maps.length >= 5);
 
     A.send({ t: 'create', name: '主持' });
     const s1 = await A.wait(m => m.t === 'state');
@@ -96,6 +96,16 @@ class Client {
     await B.wait(m => m.t === 'state');
     await A.req({ t: 'team_create', name: '红队' });
     await B.req({ t: 'team_create', name: '蓝队' });
+    // 地图：选择内置地图会带入推荐天数；上传自定义地图需通过校验
+    await A.req({ t: 'map_select', id: 'springs' });
+    assert.strictEqual(A.state.room.map.id, 'springs');
+    assert.strictEqual(A.state.room.settings.totalDays, 30);
+    await assert.rejects(A.req({ t: 'map_upload', map: { layout: ['B...', '....', '....'] } }), /大山/);
+    await assert.rejects(B.req({ t: 'map_select', id: 'maze' }), /主持人/);
+    await A.req({ t: 'map_upload', map: { name: '测试图', layout: ['~#..V..#~~', '#.O#.#..#~', '#..#T#...M', 'B..TTT..MM', '#..#T#...M', '#.O#.#.O#~', '~#..O..#~~'] } });
+    assert.strictEqual(A.state.room.mapId, 'custom');
+    await B.wait(m => m.t === 'state' && m.room.map.name === '测试图');
+    console.log('  ✓ 选择内置地图、上传并校验自定义地图');
     await A.req({ t: 'settings', settings: { totalDays: 10, customWeather: '晴暴晴晴晴晴晴晴晴晴', dayTimer: 0 } });
     assert.strictEqual(A.state.room.settings.totalDays, 10);
     await assert.rejects(B.req({ t: 'settings', settings: { totalDays: 30 } }), /主持人/);
