@@ -79,6 +79,14 @@ npm test
 
 > 「沙漠掘金」的规则在各培训机构之间略有差异，王陵事件这类细节公开资料也不统一。上表是常见版本的整理。如果你手上有自己的规则书，可以在大厅里调整数值，或者直接修改 `server/rules.js`。
 
+## 公网部署
+
+服务器零依赖，只需 Node.js ≥ 16，监听 `PORT` 环境变量；WebSocket 走同一端口的 `/ws`，HTTPS 下自动用 `wss`。健康检查地址 `/healthz`。
+
+- **Render（免费）**：把仓库推到 GitHub/GitLab，在 Render 选 *New → Blueprint* 指向仓库，会读取 `render.yaml`（免费实例、新加坡区）。免费实例 15 分钟无访问会休眠，再次打开需等约 1 分钟；休眠或重新部署会清空所有房间。
+- **容器平台 / 云服务器**：`docker build -t desert-gold . && docker run -p 3000:3000 desert-gold`，或直接 `node server.js`（可配合 pm2 常驻）。
+- **同一办公网络**：直接用启动时打印的「局域网访问」地址，无需公网。
+
 ## 目录结构
 
 ```

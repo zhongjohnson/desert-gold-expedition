@@ -18,7 +18,9 @@ const MIME = {
 };
 
 const server = http.createServer((req, res) => {
-  let url = decodeURIComponent((req.url || '/').split('?')[0]);
+  let url;
+  try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch { res.writeHead(400); res.end(); return; }
+  if (url === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok'); return; }
   if (url === '/') url = '/index.html';
   const file = path.normalize(path.join(PUBLIC, url));
   if (!file.startsWith(PUBLIC)) { res.writeHead(403); res.end(); return; }
@@ -35,6 +37,8 @@ ws.attach(server, '/ws', conn => {
   });
   conn.on('close', () => rooms.disconnected(conn));
 });
+
+process.on('SIGTERM', () => { server.close(); process.exit(0); });
 
 server.listen(PORT, () => {
   console.log(`\n  沙海金途 已启动`);
