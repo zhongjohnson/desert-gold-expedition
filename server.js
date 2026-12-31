@@ -52,8 +52,16 @@ ws.attach(server, '/ws', (conn, req) => {
   conn.on('close', () => rooms.disconnected(conn));
 });
 
-process.on('SIGTERM', () => { stats.flush(); server.close(); process.exit(0); });
-process.on('SIGINT', () => { stats.flush(); process.exit(0); });
+// 关机前尽量把统计写完（Render 发出 SIGTERM 后会等待 30 秒）
+let stopping = false;
+async function shutdown() {
+  if (stopping) return; stopping = true;
+  server.close();
+  try { await stats.flush(8000); } catch { /* */ }
+  process.exit(0);
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 
 server.listen(PORT, () => {
   console.log(`\n  沙海金途 v${VERSION.version}${VERSION.commit ? ' (' + VERSION.commit + ')' : ''} 已启动`);

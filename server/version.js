@@ -4,6 +4,11 @@ const { execSync } = require('child_process');
 const pkg = require('../package.json');
 
 const CHANGELOG = [
+  { version: '1.3.0', date: '2026-12-31', items: [
+    '统计数据可保存到 Postgres 数据库（设置 DATABASE_URL，推荐 Neon 免费版），服务器重启不再丢失',
+    '数据库不可用、被清空或表被删除时游戏照常进行，统计先存在内存中，恢复后自动合并写回',
+    '管理后台新增存储状态、统计备份下载与导入',
+  ] },
   { version: '1.2.1', date: '2026-12-31', items: ['首页底部新增访问计数（累计访问次数与访客数）'] },
   { version: '1.2.0', date: '2026-12-31', items: [
     '天气分布改为三选一：全图统一 / 同类地形天气相同 / 每个位置各不相同',

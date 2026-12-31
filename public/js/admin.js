@@ -103,14 +103,14 @@
       card(S.online, '当前在线连接'), card(S.rooms, '房间'), card(S.playing, '正在进行的对局'),
       card(S.users, '累计用户'), card(S.activeToday, '今日活跃用户'), card(S.games, '累计对局'), card(S.finishedGames, '完整打完的对局'),
     ].join('');
-    $('#note').innerHTML = `服务器已运行 ${dur(srv.uptime)}（${fmtTime(srv.startedAt)} 启动）· 统计起始于 ${fmtTime(data.since)} · 累计 WebSocket 连接 ${data.totalConnections} 次` +
-      (srv.persistent ? '' : ' · <span class="warn">统计数据保存在服务器本地磁盘，免费实例重启或重新部署后会清空</span>');
+    $('#note').innerHTML = `服务器已运行 ${dur(srv.uptime)}（${fmtTime(srv.startedAt)} 启动）· 统计起始于 ${fmtTime(data.since)} · 累计 WebSocket 连接 ${data.totalConnections} 次 · ${storageLine(data.storage)}`;
     const counts = { online: data.online.length, rooms: data.rooms.length, users: data.users.length, games: data.games.length };
     document.querySelectorAll('#tabs button').forEach(b => {
       const n = counts[b.dataset.tab];
       b.innerHTML = b.textContent.replace(/\d+$/, '').trim() + (n != null ? `<span class="n">${n}</span>` : '');
     });
     $('#tools').classList.toggle('hidden', tab === 'server');
+    $('#storage-tools').classList.toggle('hidden', tab !== 'server');
     const q = $('#q').value.trim().toLowerCase();
     const hit = (...xs) => !q || xs.some(x => String(x ?? '').toLowerCase().includes(q));
     $('#panel').innerHTML = ({ online: renderOnline, rooms: renderRooms, users: renderUsers, games: renderGames, server: renderServer })[tab](hit);
@@ -151,14 +151,15 @@
   }
 
   function renderGames(hit) {
-    const rows = data.games.filter(g => hit(g.room, g.map, g.host, ...g.teams.flatMap(t => [t.name, ...t.members]))).map(g => {
+    const total = data.summary.games;
+    const rows = data.games.map((g, i) => ({ g, no: total - i })).filter(({ g }) => hit(g.room, g.map, g.host, ...g.teams.flatMap(t => [t.name, ...t.members]))).map(({ g, no }) => {
       const teams = [...g.teams].sort((a, b) => (b.score || 0) - (a.score || 0)).map(t => `<div class="team-line"><span class="dot" style="background:${esc(t.color)}"></span>${esc(t.name)}
         <span class="st">${TSTATUS[t.status] || t.status}${t.endDay ? ` · 第${t.endDay}天` : ''}</span>
         ${t.status === 'finished' ? `<span class="sc">${t.score}</span>` : g.status === 'playing' ? `<span class="st">💰${t.money} · 金${t.gold}</span>` : ''}
         <div class="mem">${t.members.map(esc).join('、') || '（无成员）'}${t.reason && t.status !== 'finished' ? ` · ${esc(t.reason)}` : ''}</div></div>`).join('');
       const wm = g.options?.weatherMode || (g.options?.regionalWeather ? 'tile' : 'global');
       const opts = [{ type: '同类地形天气相同', tile: '每个位置天气不同' }[wm] || '', g.options?.customWeather ? '自定义天气' : '', g.options?.dayTimer ? `每日 ${g.options.dayTimer} 秒` : '不限时'].filter(Boolean).join(' · ');
-      return `<tr><td class="num">#${g.id}</td><td><b>${esc(g.room)}</b></td>
+      return `<tr><td class="num">#${no}</td><td><b>${esc(g.room)}</b></td>
         <td><span class="tag ${g.status}">${GSTATUS[g.status]}</span><div class="small muted">第 ${g.day}/${g.totalDays} 天</div>${g.note ? `<div class="mem">${esc(g.note)}</div>` : ''}</td>
         <td>${esc(g.map)}<div class="mem">${esc(opts)}</div></td><td>${esc(g.host)}</td><td>${teams}${g.spectators?.length ? `<div class="mem">观战：${g.spectators.map(esc).join('、')}</div>` : ''}</td>
         <td class="nowrap">${fmtTime(g.startedAt)}</td><td class="num">${dur((g.endedAt || data.now) - g.startedAt)}</td></tr>`;
@@ -170,11 +171,56 @@
     const s = data.server;
     const kv = [
       ['版本', `v${s.version}`], ['提交', s.commit || '—'], ['Node.js', s.node], ['启动时间', new Date(s.startedAt).toLocaleString()],
-      ['已运行', dur(s.uptime)], ['内存占用', `${s.memoryMB} MB`], ['数据持久化', s.persistent ? '已设置 DATA_DIR' : '本地磁盘（重启可能丢失）'],
+      ['已运行', dur(s.uptime)], ['内存占用', `${s.memoryMB} MB`],
     ].map(([k, v]) => `<div class="k">${k}</div><div>${esc(v)}</div>`).join('');
+    const st = data.storage || {};
+    const BK = { postgres: 'Postgres 数据库', file: '本地文件', memory: '仅内存' };
+    const skv = [
+      ['存储方式', `${BK[st.backend] || st.backend} · ${st.label || ''}`],
+      ['状态', st.lastError ? `❌ 同步失败（已连续 ${st.failures} 次），数据先保存在内存中，会自动重试` : st.loaded ? '✅ 正常' : '⏳ 正在连接…'],
+      ['历史数据载入', st.loaded ? fmtTime(st.lastLoadAt) : '尚未载入（连接成功后会与内存中的数据合并）'],
+      ['最近一次写入', st.lastSyncAt ? `${fmtTime(st.lastSyncAt)}（${ago(st.lastSyncAt)}）` : '—'],
+      ['待写入变更', String(st.pending)],
+      ...(st.dbCounts ? [['数据库中的记录', `用户 ${st.dbCounts.users} · 对局 ${st.dbCounts.games}（${ago(st.dbCounts.at)}核对）`]] : []),
+      ...(st.resyncs ? [['自动修复', `${st.resyncs} 次 · ${st.note || ''}`]] : []),
+    ].map(([k, v]) => `<div class="k">${k}</div><div>${esc(v)}</div>`).join('');
+    const err = st.lastError ? `<div class="k">最近错误</div><div class="err">${esc(st.lastError)}（${fmtTime(st.lastErrorAt)}）</div>` : '';
     const log = (s.changelog || []).map(c => `<h4>v${esc(c.version)} <span class="muted small">${esc(c.date)}</span></h4><ul>${c.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>`).join('');
-    return `<div class="kv">${kv}</div><div class="changelog"><h3 style="margin:6px 0 0;color:var(--gold)">更新日志</h3>${log}</div>`;
+    return `<div class="kv">${kv}<h3>统计数据存储</h3>${skv}${err}</div><div class="changelog"><h3 style="margin:6px 0 0;color:var(--gold)">更新日志</h3>${log}</div>`;
   }
+
+  function storageLine(st) {
+    if (!st) return '';
+    if (st.lastError) return `<span class="bad">⚠ 统计存储同步失败，数据暂存内存、自动重试中</span>`;
+    if (st.backend === 'postgres') return `<span class="ok">● 统计已保存到 Postgres 数据库${st.lastSyncAt ? `（${ago(st.lastSyncAt)}同步）` : ''}</span>`;
+    if (st.backend === 'file') return '<span class="warn">统计保存在服务器本地文件，免费实例重启或重新部署后会清空（可设置 DATABASE_URL 使用数据库）</span>';
+    return '<span class="warn">统计仅保存在内存中</span>';
+  }
+
+  /* ------------------------------ 备份 ------------------------------ */
+  $('#btn-export').onclick = async () => {
+    try {
+      const res = await fetch('/api/admin/export', { headers: { Authorization: 'Bearer ' + token } });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || '下载失败');
+      const blob = await res.blob();
+      const name = (/filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '') || [])[1] || 'desert-gold-stats.json';
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (e) { $('#import-msg').textContent = '下载失败：' + e.message; }
+  };
+  $('#file-import').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    const msg = $('#import-msg');
+    try {
+      const body = JSON.parse(await f.text());
+      if (!confirm(`导入「${f.name}」？其中有 ${body.users?.length ?? '?'} 名用户、${body.games?.length ?? '?'} 局对局，会与现有数据合并。`)) return;
+      msg.textContent = '导入中…';
+      const r = await api('import', { method: 'POST', body: JSON.stringify(body) });
+      msg.textContent = `导入完成：新增用户 ${r.users}、新增对局 ${r.games}（现共 ${r.totalUsers} 名用户、${r.totalGames} 局）`;
+      load();
+    } catch (err) { msg.textContent = '导入失败：' + err.message; }
+  };
 
   if (token) showDash(); else showLogin();
 })();

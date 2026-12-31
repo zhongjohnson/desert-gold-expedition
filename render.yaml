@@ -5,7 +5,7 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: "echo no build needed"
+    buildCommand: npm ci --omit=dev     # 只安装 pg（连接 Postgres 用）
     startCommand: node server.js
     healthCheckPath: /healthz
     autoDeploy: true
@@ -13,4 +13,6 @@ services:
       - key: NODE_VERSION
         value: "20"
       - key: ADMIN_PASSWORD        # 管理后台密码，在 Render 控制台填写
+        sync: false
+      - key: DATABASE_URL          # 统计数据库连接串（如 Neon），在 Render 控制台填写；留空则存本地文件
         sync: false
