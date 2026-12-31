@@ -12,3 +12,5 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "20"
+      - key: ADMIN_PASSWORD        # 管理后台密码，在 Render 控制台填写
+        sync: false

@@ -1,5 +1,5 @@
 'use strict';
-const { WEATHER, parseCustomWeather } = require('./rules');
+const { WEATHER, WCODE, WDECODE, parseCustomWeather } = require('./rules');
 const { getBuiltin } = require('./map');
 
 const SUPPLY_ITEMS = ['water', 'food', 'tent', 'compass'];
@@ -63,31 +63,51 @@ class Game {
     const ww = this.rules.weatherWeights;
     const options = Object.keys(ww).map(k => ({ k, w: ww[k] }));
     const calm = options.filter(o => !WEATHER[o.k].storm);
-    this.weather = [null];
-    for (let d = 1; d <= N; d++) {
-      let w;
-      if (custom[d - 1]) w = custom[d - 1];
-      else if (d === 1) w = 'sunny';
-      else {
-        w = pickWeighted(options, this.rng).k;
-        // 避免连续三天以上沙暴
-        const prev2 = this.weather.slice(-2);
-        if (WEATHER[w].storm && prev2.length === 2 && prev2.every(x => x && WEATHER[x].storm)) w = pickWeighted(calm, this.rng).k;
+    // 按权重随机一串天气；custom 中有值的日子按剧本，第 1 天总是晴天，避免连续三天以上沙暴
+    const series = () => {
+      const out = [null];
+      for (let d = 1; d <= N; d++) {
+        let w;
+        if (custom[d - 1]) w = custom[d - 1];
+        else if (d === 1) w = 'sunny';
+        else {
+          w = pickWeighted(options, this.rng).k;
+          const prev2 = out.slice(-2);
+          if (WEATHER[w].storm && prev2.length === 2 && prev2.every(x => x && WEATHER[x].storm)) w = pickWeighted(calm, this.rng).k;
+        }
+        out.push(w);
       }
-      this.weather.push(w);
-    }
+      return out;
+    };
+    const harsh = (w, d) => (this.rules.tombHarshEveryOtherDay && d % 2 === 0 && w === 'sunny') ? (this.rng() < 0.5 ? 'hot' : 'storm') : w;
+    this.weather = series();
     // 王陵：每隔一天必然出现高温或沙尘暴
     this.tombWeather = [null];
-    for (let d = 1; d <= N; d++) {
-      let w = this.weather[d];
-      if (this.rules.tombHarshEveryOtherDay && d % 2 === 0 && w === 'sunny') w = this.rng() < 0.5 ? 'hot' : 'storm';
-      this.tombWeather.push(w);
+    for (let d = 1; d <= N; d++) this.tombWeather.push(harsh(this.weather[d], d));
+
+    // 各地天气不同：每个可通行格子各自一串随机天气（王陵、大本营规则照旧）
+    this.tileWeather = null;
+    if (this.rules.regionalWeather) {
+      const M = this.map, cells = Array(M.cols * M.rows).fill('.');
+      const perTile = [];
+      for (let r = 0; r < M.rows; r++) for (let c = 0; c < M.cols; c++) {
+        if (!M.passable(c, r)) continue;
+        const type = M.typeAt(c, r), sr = series();
+        perTile.push([r * M.cols + c, d => type === 'base' && this.rules.baseAlwaysSunny ? 'sunny' : type === 'tomb' ? harsh(sr[d], d) : sr[d]]);
+      }
+      this.tileWeather = [null];
+      for (let d = 1; d <= N; d++) {
+        const row = cells.slice();
+        for (const [i, f] of perTile) row[i] = WCODE[f(d)];
+        this.tileWeather.push(row.join(''));
+      }
     }
   }
 
   weatherAt(pos, day) {
     const type = this.map.typeAt(pos.c, pos.r);
     if (type === 'base' && this.rules.baseAlwaysSunny) return 'sunny';
+    if (this.tileWeather) return WDECODE[this.tileWeather[day][pos.r * this.map.cols + pos.c]] || this.weather[day];
     if (type === 'tomb') return this.tombWeather[day];
     return this.weather[day];
   }
@@ -326,8 +346,14 @@ class Game {
         res.notes.push(n > 0 ? `挥汗如雨，挖到 ${n} 块黄金！` : '骆驼已经满载，挖出的黄金装不下了');
       } else if (action === 'oldman') {
         const days = [];
-        for (let d = day + 1; d <= Math.min(R.totalDays, day + R.oldManForecastDays); d++) { t.forecast[d] = this.weather[d]; days.push(d); }
-        res.notes.push(days.length ? `陪神秘老人聊了一整天，他透露了第 ${days[0]}–${days[days.length - 1]} 天沙漠的天气` : '老人笑而不语');
+        for (let d = day + 1; d <= Math.min(R.totalDays, day + R.oldManForecastDays); d++) {
+          if (this.tileWeather) { t.forecastMap = t.forecastMap || {}; t.forecastMap[d] = this.tileWeather[d]; }
+          else t.forecast[d] = this.weather[d];
+          days.push(d);
+        }
+        res.notes.push(!days.length ? '老人笑而不语' : this.tileWeather
+          ? `陪神秘老人聊了一整天，他在沙盘上画出了第 ${days[0]}–${days[days.length - 1]} 天各地的天气（点击天气条查看）`
+          : `陪神秘老人聊了一整天，他透露了第 ${days[0]}–${days[days.length - 1]} 天沙漠的天气`);
         res.forecast = true;
       } else if (action === 'stay' && !res.used) res.notes.push('原地休整');
 
@@ -340,7 +366,7 @@ class Game {
       t.journal.push(res);
     }
 
-    this.lastResults = { day, weather: this.weather[day], tombWeather: this.tombWeather[day], results };
+    this.lastResults = { day, weather: this.weather[day], tombWeather: this.tombWeather[day], regional: !!this.tileWeather, results };
     this.publicLog.push(...dayLog);
 
     // 推进日期
@@ -415,7 +441,7 @@ class Game {
       id: t.id, name: t.name, color: t.color, pos: t.pos, trail: t.trail,
       money: t.money, inv: t.inv, tents: t.tents, compasses: t.compasses,
       weight: this.weight(t), status: t.status, plan: t.plan, locked: t.locked, lost: t.lost,
-      forecast: t.forecast, journal: t.journal.slice(-40), endDay: t.endDay, reason: t.reason,
+      forecast: t.forecast, forecastMap: t.forecastMap || null, journal: t.journal.slice(-40), endDay: t.endDay, reason: t.reason,
       score: t.score, wealth: t.wealth, stats: t.stats, full: true,
     };
   }
@@ -433,12 +459,13 @@ class Game {
     const teams = [...this.teams.values()].map(t =>
       (ended || omniscient || t.id === viewerTeamId) ? this.privateTeam(t) : this.publicTeam(t, this.rules.showOtherTeams));
     const past = [];
-    for (let d = 1; d < this.day && d <= this.rules.totalDays; d++) past.push({ day: d, w: this.weather[d], tomb: this.tombWeather[d] });
+    const tw = this.tileWeather;
+    for (let d = 1; d < this.day && d <= this.rules.totalDays; d++) past.push({ day: d, w: this.weather[d], tomb: this.tombWeather[d], ...(tw ? { map: tw[d] } : {}) });
     const view = {
       day: Math.min(this.day, this.rules.totalDays), rawDay: this.day, phase: this.phase,
-      weatherHistory: past, teams, publicLog: this.publicLog.slice(-60),
+      regional: !!tw, weatherHistory: past, teams, publicLog: this.publicLog.slice(-60),
     };
-    if (ended || omniscient) view.fullWeather = { desert: this.weather, tomb: this.tombWeather };
+    if (ended || omniscient) view.fullWeather = { desert: this.weather, tomb: this.tombWeather, ...(tw ? { map: tw } : {}) };
     return view;
   }
 }

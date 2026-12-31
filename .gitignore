@@ -7,3 +7,6 @@
 
 # Local History for Visual Studio Code
 .history/
+
+# 运行数据（管理后台统计）
+data/

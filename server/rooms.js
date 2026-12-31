@@ -2,6 +2,9 @@
 const { Game } = require('./game');
 const { buildRules, flattenSettings, SETTING_FIELDS, BOOL_FIELDS } = require('./rules');
 const { getBuiltin, listBuiltin, validateMap, DEFAULT_MAP_ID } = require('./map');
+const stats = require('./stats');
+const { VERSION } = require('./version');
+const PUBLIC_VERSION = { version: VERSION.version, commit: VERSION.commit, changelog: VERSION.changelog };
 
 const TEAM_COLORS = ['#e8524a', '#3d8fe0', '#43b05c', '#f0a92b', '#9b5de5', '#1fb5a8', '#ec6fb0', '#8d6e63'];
 const MAX_TEAMS = 8;
@@ -30,6 +33,7 @@ class Room {
     this.timer = null;
     this.resolving = false;
     this.lastActive = Date.now();
+    this.createdAt = Date.now();
     this.teamSeq = 1;
     this.msgSeq = 1;
     rooms.set(this.code, this);
@@ -150,6 +154,7 @@ class Room {
     this.rules = buildRules(this.settings);
     this.game = new Game(this.rules, teams, Math.random, this.currentMap());
     this.systemChat(`远征开始！${teams.length} 支队伍从大本营出发，期限 ${this.rules.totalDays} 天。`);
+    stats.gameStarted(this);
     this.broadcast({ t: 'started' });
     this._armTimer();
     return null;
@@ -158,6 +163,7 @@ class Room {
   backToLobby(pid) {
     if (pid !== this.hostPid) return '只有主持人可以操作';
     this._clearTimer();
+    if (this.phase === 'playing') stats.gameAbandoned(this, '主持人中途返回大厅');
     this.game = null;
     for (const p of [...this.players.values()]) if (!p.conn) this.players.delete(p.pid);
     this._pruneTeams();
@@ -189,6 +195,7 @@ class Room {
     this._clearTimer();
     const res = this.game.resolveDay();
     if (!res) return;
+    stats.gameProgress(this);
     // 每位玩家只收到自己队伍的结算明细
     for (const p of this.players.values()) {
       if (!p.conn) continue;
@@ -201,7 +208,7 @@ class Room {
           ? r
           : { dead: !!r.dead, to: this.rules.showOtherTeams ? r.to : null, from: this.rules.showOtherTeams ? r.from : null };
       }
-      p.conn.send({ t: 'day', day: res.day, weather: res.weather, tombWeather: res.tombWeather, mine, others, ended: this.game.phase === 'ended' });
+      p.conn.send({ t: 'day', day: res.day, weather: res.weather, tombWeather: res.tombWeather, regional: res.regional, mine, others, ended: this.game.phase === 'ended' });
     }
     if (this.game.phase === 'ended') this.systemChat('远征结束！查看最终排名。');
     this._armTimer();
@@ -252,7 +259,8 @@ function handle(conn, raw) {
 
   if (m.t === 'hello') {
     conn.pid = clean(m.pid, 40) || ('p' + Math.random().toString(36).slice(2, 12));
-    conn.send({ t: 'hello', pid: conn.pid, maps: listBuiltin(), fields: { numbers: SETTING_FIELDS, bools: BOOL_FIELDS }, rules: buildRules() });
+    stats.visit(conn.pid, conn);
+    conn.send({ t: 'hello', pid: conn.pid, version: PUBLIC_VERSION, maps: listBuiltin(), fields: { numbers: SETTING_FIELDS, bools: BOOL_FIELDS }, rules: buildRules() });
     // 尝试自动回到之前的房间
     const code = clean(m.room, 8).toUpperCase();
     const room = rooms.get(code);
@@ -267,6 +275,7 @@ function handle(conn, raw) {
     leave(conn);
     const room = new Room(conn.pid);
     room.addPlayer(conn.pid, name, conn);
+    stats.joinedRoom(conn.pid, name, conn);
     room.systemChat(`${name} 创建了房间`);
     room.broadcastState();
     return;
@@ -279,6 +288,7 @@ function handle(conn, raw) {
     if (conn.roomCode !== room.code) leave(conn);
     const isNew = !room.players.has(conn.pid);
     room.addPlayer(conn.pid, name, conn);
+    if (isNew) stats.joinedRoom(conn.pid, name, conn); else stats.touchUser(conn.pid, name, conn);
     if (isNew) room.systemChat(`${name} 加入了房间`);
     room.broadcastState();
     sendChatHistory(room, conn);
@@ -330,6 +340,7 @@ function handle(conn, raw) {
         case 'finish':
           err = g.finish(p.teamId);
           if (!err) {
+            stats.gameProgress(room);
             if (g.phase === 'ended') { room._clearTimer(); room.systemChat('所有队伍均已结束远征！'); }
             else setImmediate(() => room.checkAllLocked());
           }
@@ -383,7 +394,10 @@ setInterval(() => {
   const now = Date.now();
   for (const [code, r] of rooms) {
     const online = [...r.players.values()].some(p => p.conn);
-    if (!online && now - r.lastActive > 30 * 60 * 1000) { r._clearTimer(); rooms.delete(code); }
+    if (!online && now - r.lastActive > 30 * 60 * 1000) {
+      if (r.phase === 'playing') stats.gameAbandoned(r, '房间长时间无人，已关闭');
+      r._clearTimer(); rooms.delete(code);
+    }
   }
 }, 60000).unref();
 

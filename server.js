@@ -9,6 +9,9 @@ const path = require('path');
 const os = require('os');
 const ws = require('./server/ws');
 const rooms = require('./server/rooms');
+const admin = require('./server/admin');
+const stats = require('./server/stats');
+const { VERSION } = require('./server/version');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -21,6 +24,16 @@ const server = http.createServer((req, res) => {
   let url;
   try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch { res.writeHead(400); res.end(); return; }
   if (url === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok'); return; }
+  if (url === '/api/version') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ name: VERSION.name, version: VERSION.version, commit: VERSION.commit, startedAt: VERSION.startedAt, changelog: VERSION.changelog }));
+    return;
+  }
+  if (url.startsWith('/api/admin/')) {
+    admin.handle(req, res, url, rooms.rooms).catch(e => { console.error(e); res.writeHead(500); res.end(); });
+    return;
+  }
+  if (url === '/admin' || url === '/admin/') url = '/admin.html';
   if (url === '/') url = '/index.html';
   const file = path.normalize(path.join(PUBLIC, url));
   if (!file.startsWith(PUBLIC)) { res.writeHead(403); res.end(); return; }
@@ -31,20 +44,23 @@ const server = http.createServer((req, res) => {
   });
 });
 
-ws.attach(server, '/ws', conn => {
+ws.attach(server, '/ws', (conn, req) => {
+  stats.connected(conn, req);
   conn.on('message', msg => {
     try { rooms.handle(conn, msg); } catch (e) { console.error(e); conn.send({ t: 'error', msg: '服务器错误' }); }
   });
   conn.on('close', () => rooms.disconnected(conn));
 });
 
-process.on('SIGTERM', () => { server.close(); process.exit(0); });
+process.on('SIGTERM', () => { stats.flush(); server.close(); process.exit(0); });
+process.on('SIGINT', () => { stats.flush(); process.exit(0); });
 
 server.listen(PORT, () => {
-  console.log(`\n  沙海金途 已启动`);
+  console.log(`\n  沙海金途 v${VERSION.version}${VERSION.commit ? ' (' + VERSION.commit + ')' : ''} 已启动`);
   console.log(`  本机访问:   http://localhost:${PORT}`);
   for (const list of Object.values(os.networkInterfaces())) {
     for (const a of list || []) if (a.family === 'IPv4' && !a.internal) console.log(`  局域网访问: http://${a.address}:${PORT}`);
   }
+  console.log(admin.banner());
   console.log('');
 });

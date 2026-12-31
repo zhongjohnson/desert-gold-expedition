@@ -49,7 +49,8 @@ const DEFAULT_RULES = {
   sellBackRate: 0,          // 回到大本营后剩余物资的回收比例（0 = 不回收，不计入成绩）
 
   weatherWeights: { sunny: 46, hot: 26, storm: 16, hotstorm: 12 },
-  customWeather: '',        // 主持人自定义天气序列，如「晴晴热暴晴…」，留空随机
+  customWeather: '',        // 主持人自定义天气序列，如「晴晴热暴晴…」，留空随机（设置后全图天气统一按剧本）
+  regionalWeather: false,   // 各地天气不同：同一天每个格子的天气独立随机
 
   dayTimer: 120,            // 每天决策时限（秒，0 = 不限时，等待全部队伍确认）
   showOtherTeams: true,     // 地图上显示其他队伍的位置
@@ -78,6 +79,7 @@ const BOOL_FIELDS = [
   ['showOtherTeams', '显示其他队伍位置'],
   ['dieWhenShort', '物资不足即失败'],
   ['tombHarshEveryOtherDay', '王陵隔天恶劣天气'],
+  ['regionalWeather', '各地天气不同（同一天不同位置随机）'],
 ];
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
@@ -127,4 +129,8 @@ function parseCustomWeather(str) {
   return out;
 }
 
-module.exports = { WEATHER, DEFAULT_RULES, SETTING_FIELDS, BOOL_FIELDS, buildRules, flattenSettings, parseCustomWeather };
+// 逐格天气编码：每天一串字符，第 r*cols+c 个字符是该格天气，'.' 表示不可通行
+const WCODE = { sunny: 'S', hot: 'H', storm: 'T', hotstorm: 'X' };
+const WDECODE = { S: 'sunny', H: 'hot', T: 'storm', X: 'hotstorm' };
+
+module.exports = { WCODE, WDECODE, WEATHER, DEFAULT_RULES, SETTING_FIELDS, BOOL_FIELDS, buildRules, flattenSettings, parseCustomWeather };
