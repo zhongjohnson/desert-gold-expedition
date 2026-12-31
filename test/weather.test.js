@@ -2,7 +2,7 @@
 // 「各地天气不同」选项自测：node test/weather.test.js
 const assert = require('assert');
 const { Game } = require('../server/game');
-const { buildRules, WDECODE } = require('../server/rules');
+const { buildRules, flattenSettings, WDECODE } = require('../server/rules');
 const { getBuiltin } = require('../server/map');
 
 let passed = 0;
@@ -81,6 +81,56 @@ test('设置了天气剧本时，剧本覆盖各地随机天气', () => {
   const at = (d, t) => g.tileWeather[d][t.r * MAP.cols + t.c];
   assert.ok(desertTiles.every(t => at(2, t) === 'T'));
   assert.ok(desertTiles.every(t => at(3, t) === 'H'));
+});
+
+test('天气分布设置：三选一，兼容旧的 regionalWeather 开关', () => {
+  assert.strictEqual(buildRules().weatherMode, 'global');
+  assert.strictEqual(buildRules({ weatherMode: 'type' }).regionalWeather, true);
+  assert.strictEqual(buildRules({ weatherMode: 'tile' }).regionalWeather, true);
+  assert.strictEqual(buildRules({ weatherMode: 'nope' }).weatherMode, 'global');
+  assert.strictEqual(buildRules({ regionalWeather: true }).weatherMode, 'tile');
+  assert.strictEqual(flattenSettings(buildRules({ weatherMode: 'type' })).weatherMode, 'type');
+  assert.strictEqual(buildRules({ ...flattenSettings(buildRules({ weatherMode: 'type' })), totalDays: 20 }).weatherMode, 'type');
+});
+
+test('同类地形天气相同：同一天同类格子天气一致，不同类地形各自随机', () => {
+  const M = getBuiltin('caravan');
+  let differ = 0;
+  for (let k = 0; k < 3; k++) {
+    const g = new Game(buildRules({ weatherMode: 'type' }), teams, Math.random, M);
+    assert.ok(g.typeWeather && g.tileWeather);
+    for (let d = 1; d <= g.rules.totalDays; d++) {
+      const by = {};
+      for (const t of M.tiles) {
+        if (!M.passable(t.c, t.r)) continue;
+        (by[t.type] = by[t.type] || new Set()).add(g.tileWeather[d][t.r * M.cols + t.c]);
+      }
+      for (const [type, set] of Object.entries(by)) assert.strictEqual(set.size, 1, `第 ${d} 天 ${type} 应只有一种天气`);
+      assert.ok(by.base.has('S'));
+      if ([...by.desert][0] !== [...by.village][0]) differ++;
+      assert.deepStrictEqual(g._typesOn(d), Object.fromEntries(Object.entries(by).map(([k2, v]) => [k2, WDECODE[[...v][0]]])));
+    }
+  }
+  assert.ok(differ > 5, '沙漠与村庄的天气应当各自随机');
+});
+
+test('同类地形模式：结算带出各类地形天气，老人预报与视图正常', () => {
+  const M = getBuiltin('caravan');
+  const g = new Game(buildRules({ weatherMode: 'type', oldManForecastDays: 3 }), teams, Math.random, M);
+  for (const id of ['a', 'b']) { g.buy(id, 'water', 4); g.buy(id, 'food', 4); }
+  g.setPlan('a', { action: 'oldman' });
+  const res = g.resolveDay();
+  assert.strictEqual(res.mode, 'type');
+  assert.deepStrictEqual(res.types, g._typesOn(1));
+  assert.deepStrictEqual(Object.keys(g.team('a').forecastMap).map(Number), [2, 3, 4]);
+  const v = g.viewFor('a');
+  assert.strictEqual(v.weatherMode, 'type');
+  assert.deepStrictEqual(v.weatherHistory[0].types, g._typesOn(1));
+  // 全图统一模式下不带这些字段
+  const g2 = new Game(buildRules(), teams, Math.random, M);
+  g2.buy('a', 'water', 2); g2.buy('a', 'food', 2); g2.buy('b', 'water', 2); g2.buy('b', 'food', 2);
+  assert.strictEqual(g2.resolveDay().types, null);
+  assert.strictEqual(g2.typeWeather, null);
 });
 
 console.log(`\n各地天气测试全部通过（${passed} 项）`);

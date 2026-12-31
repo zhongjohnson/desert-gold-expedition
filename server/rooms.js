@@ -1,6 +1,6 @@
 'use strict';
 const { Game } = require('./game');
-const { buildRules, flattenSettings, SETTING_FIELDS, BOOL_FIELDS } = require('./rules');
+const { buildRules, flattenSettings, SETTING_FIELDS, BOOL_FIELDS, SELECT_FIELDS } = require('./rules');
 const { getBuiltin, listBuiltin, validateMap, DEFAULT_MAP_ID } = require('./map');
 const stats = require('./stats');
 const { VERSION } = require('./version');
@@ -208,7 +208,7 @@ class Room {
           ? r
           : { dead: !!r.dead, to: this.rules.showOtherTeams ? r.to : null, from: this.rules.showOtherTeams ? r.from : null };
       }
-      p.conn.send({ t: 'day', day: res.day, weather: res.weather, tombWeather: res.tombWeather, regional: res.regional, mine, others, ended: this.game.phase === 'ended' });
+      p.conn.send({ t: 'day', day: res.day, weather: res.weather, tombWeather: res.tombWeather, regional: res.regional, mode: res.mode, types: res.types, mine, others, ended: this.game.phase === 'ended' });
     }
     if (this.game.phase === 'ended') this.systemChat('远征结束！查看最终排名。');
     this._armTimer();
@@ -260,7 +260,7 @@ function handle(conn, raw) {
   if (m.t === 'hello') {
     conn.pid = clean(m.pid, 40) || ('p' + Math.random().toString(36).slice(2, 12));
     stats.visit(conn.pid, conn);
-    conn.send({ t: 'hello', pid: conn.pid, version: PUBLIC_VERSION, maps: listBuiltin(), fields: { numbers: SETTING_FIELDS, bools: BOOL_FIELDS }, rules: buildRules() });
+    conn.send({ t: 'hello', pid: conn.pid, version: PUBLIC_VERSION, maps: listBuiltin(), fields: { numbers: SETTING_FIELDS, bools: BOOL_FIELDS, selects: SELECT_FIELDS }, rules: buildRules() });
     // 尝试自动回到之前的房间
     const code = clean(m.room, 8).toUpperCase();
     const room = rooms.get(code);
