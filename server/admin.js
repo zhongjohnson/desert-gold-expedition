@@ -4,6 +4,8 @@
  *   POST /api/admin/login   { password } → { token }
  *   GET  /api/admin/overview  (Authorization: Bearer <token>)
  *   POST /api/admin/logout
+ *   GET  /api/admin/export    下载统计备份（JSON）
+ *   POST /api/admin/import    导入统计备份（与现有数据合并）
  * 密码取自环境变量 ADMIN_PASSWORD；未设置时启动时随机生成并打印到日志。
  */
 const crypto = require('crypto');
@@ -65,10 +67,23 @@ async function handle(req, res, url, rooms) {
   if (!token) return json(res, 401, { error: '请先登录' }), true;
 
   if (route === 'logout' && req.method === 'POST') { tokens.delete(token); return json(res, 200, { ok: true }), true; }
+  if (route === 'export' && req.method === 'GET') {
+    const d = stats.exportData();
+    const name = `desert-gold-stats-${new Date(d.exportedAt).toISOString().slice(0, 10)}.json`;
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${name}"` });
+    res.end(JSON.stringify(d));
+    return true;
+  }
+  if (route === 'import' && req.method === 'POST') {
+    const body = await readBody(req, 20 * 1024 * 1024);
+    if (!body) return json(res, 400, { error: '文件无法解析或超过 20 MB' }), true;
+    const r = stats.importData(body);
+    return json(res, r.error ? 400 : 200, r), true;
+  }
   if (route === 'overview' && req.method === 'GET') {
     const mem = process.memoryUsage();
     return json(res, 200, {
-      server: { ...VERSION, uptime: Date.now() - VERSION.startedAt, memoryMB: Math.round(mem.rss / 1048576), persistent: !!process.env.DATA_DIR },
+      server: { ...VERSION, uptime: Date.now() - VERSION.startedAt, memoryMB: Math.round(mem.rss / 1048576) },
       ...stats.snapshot(rooms),
     }), true;
   }

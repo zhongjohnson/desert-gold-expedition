@@ -8,7 +8,7 @@
 
 ## 运行
 
-只需要 Node.js 16 或更高版本，**没有任何第三方依赖**（WebSocket 服务也是项目自带的实现）。
+只需要 Node.js 16 或更高版本。游戏本身**没有第三方依赖**（WebSocket 服务也是项目自带的实现）；只有在把统计保存到 Postgres 时才需要 `npm install` 安装数据库驱动 `pg`。
 
 ```powershell
 node server.js
@@ -93,7 +93,24 @@ npm test
 - **对局记录**：每一局的地图、选项、队伍成员、最终成绩、用时；中途放弃的对局会标记「未完成」
 - **服务器与版本**：版本号、提交号、运行时长、内存、更新日志
 
-密码通过环境变量 `ADMIN_PASSWORD` 设置；未设置时服务器每次启动会随机生成一个并打印在日志里。统计数据保存在 `DATA_DIR`（默认 `./data/stats.json`）；Render 免费实例没有持久磁盘，重启或重新部署后统计会清空。
+密码通过环境变量 `ADMIN_PASSWORD` 设置；未设置时服务器每次启动会随机生成一个并打印在日志里。
+
+### 统计数据存在哪里
+
+| 环境变量 | 存储位置 | 重启后 |
+|---|---|---|
+| 设置了 `DATABASE_URL` | Postgres 数据库（表 `dg_meta`、`dg_users`、`dg_games`，启动时自动创建） | 保留 |
+| 未设置 | 本地文件 `DATA_DIR/stats.json`（默认 `./data/`） | Render 免费实例会清空 |
+
+推荐用 [Neon](https://neon.com) 的免费 Postgres：免信用卡、不会过期、空闲时自动休眠。也可以用 Supabase 或 Render 自带的 Postgres（Render 免费库 30 天后到期删除）。
+
+容错设计——**数据库出任何问题，游戏都照常运行**：
+
+- 游戏只读写内存，统计在后台每隔几秒把变更写入数据库，从不等待数据库。
+- 启动时连不上数据库：先在内存中照常记录，每 30 秒重试；连上后把数据库里的历史与期间的新数据合并写回。
+- 数据库被清空、表被删除（例如 Render 免费库到期后换新库）：自动重建表，并把内存中的全部数据写回。
+- 管理后台「服务器与存储」页显示存储状态、最近写入时间、错误信息，并可**下载统计备份**、**导入备份**（与现有数据合并，同一份备份只能导入一次）。更换数据库前先下载备份，换好后导入即可。
+- 如果服务器重启时数据库恰好不可用，内存中尚未写入的那几秒数据会丢失，其余历史仍在数据库中。
 
 ## 版本信息
 
@@ -105,9 +122,9 @@ npm test
 
 ## 公网部署
 
-服务器零依赖，只需 Node.js ≥ 16，监听 `PORT` 环境变量；WebSocket 走同一端口的 `/ws`，HTTPS 下自动用 `wss`。健康检查地址 `/healthz`。
+只需 Node.js ≥ 16，监听 `PORT` 环境变量；WebSocket 走同一端口的 `/ws`，HTTPS 下自动用 `wss`。健康检查地址 `/healthz`。
 
-- **Render（免费）**：在服务的 *Environment* 里添加 `ADMIN_PASSWORD` 作为管理后台密码。把仓库推到 GitHub/GitLab，在 Render 选 *New → Blueprint* 指向仓库，会读取 `render.yaml`（免费实例、新加坡区）。免费实例 15 分钟无访问会休眠，再次打开需等约 1 分钟；休眠或重新部署会清空所有房间。
+- **Render（免费）**：在服务的 *Environment* 里添加 `ADMIN_PASSWORD`（管理后台密码）和 `DATABASE_URL`（统计数据库，可选）。构建命令为 `npm ci --omit=dev`。把仓库推到 GitHub/GitLab，在 Render 选 *New → Blueprint* 指向仓库，会读取 `render.yaml`（免费实例、新加坡区）。免费实例 15 分钟无访问会休眠，再次打开需等约 1 分钟；休眠或重新部署会清空所有房间。
 - **容器平台 / 云服务器**：`docker build -t desert-gold . && docker run -p 3000:3000 desert-gold`，或直接 `node server.js`（可配合 pm2 常驻）。
 - **同一办公网络**：直接用启动时打印的「局域网访问」地址，无需公网。
 
@@ -121,7 +138,8 @@ server/map.js        六边形地图模型、校验与路线统计
 server/maps.js       内置地图
 server/game.js       游戏引擎（采购、天气、消耗、沙暴、挖金、王陵事件、计分）
 server/rooms.js      房间、队伍、计时、聊天、信息隐藏、断线重连
-server/stats.js      玩家与对局统计（管理后台数据）
+server/stats.js      玩家与对局统计（管理后台数据），后台同步与容错合并
+server/store.js      统计存储后端：Postgres 或本地文件
 server/admin.js      管理后台接口（登录、总览）
 server/version.js    版本号与更新日志
 public/js/render.js  Canvas 地图与骆驼、天气特效
@@ -129,5 +147,6 @@ public/js/audio.js   Web Audio 合成的背景音乐（希贾兹音阶乌德琴�
 public/js/editor.js  地图编辑器
 public/js/app.js     界面逻辑
 public/admin.html    管理后台页面（public/js/admin.js、public/css/admin.css）
-test/                引擎测试、各地天气测试与联机端到端测试
+test/                引擎、各地天气、联机端到端与统计存储容错测试
+                     （存储测试设置 TEST_DATABASE_URL 时会连真实 Postgres，并会删除重建 dg_* 表）
 ```
