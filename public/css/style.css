@@ -254,7 +254,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--gold); box-shado
 .stepper { display: flex; align-items: center; background: rgba(0, 0, 0, .3); border-radius: 8px; border: 1px solid rgba(255, 220, 160, .2); }
 .stepper button { width: 24px; height: 26px; border: none; background: none; color: var(--sand); cursor: pointer; font-size: 15px; font-weight: 700; }
 .stepper button:hover { color: var(--gold); }
-.stepper span { min-width: 24px; text-align: center; font-weight: 700; }
+.stepper .qty-in { width: 42px; padding: 3px 2px; text-align: center; font-weight: 700; font-size: 14px; border: none; border-radius: 5px; background: rgba(0, 0, 0, .35); color: var(--text); outline: none; }
+.stepper .qty-in:focus { box-shadow: 0 0 0 2px rgba(255, 207, 74, .6); }
+/* 手机上去掉双击缩放与点击延迟 */
+button, .btn, .stepper button, .wcell, .map-card { touch-action: manipulation; }
 .shop-total { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; color: var(--muted); }
 
 /* 行动 */
@@ -363,4 +366,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--gold); box-shado
   .weather-strip { order: 10; flex: 1 0 100%; }
   .topbar .brand-sm { display: none; }
   .logo h1 { font-size: 42px; }
+}
+
+/* 触屏：数量输入框不小于 16px，避免 iOS 聚焦时自动放大页面；按钮加大便于点按 */
+@media (max-width: 1024px), (pointer: coarse) {
+  .stepper .qty-in { font-size: 16px; width: 48px; }
+  .stepper button { width: 32px; height: 34px; }
 }
