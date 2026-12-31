@@ -340,6 +340,8 @@ export function drawThumb(canvas, map) {
   }
 }
 
+const OVERLAY_TINT = { S: 'rgba(255,225,100,.16)', H: 'rgba(255,110,40,.32)', T: 'rgba(110,80,50,.46)', X: 'rgba(170,55,25,.5)' };
+
 /* ============================ 地图视图 ============================ */
 export class MapView {
   constructor(canvas) {
@@ -489,6 +491,9 @@ export class MapView {
   setPlanning({ reachable = [], target = null, myPos = null, trail = [], color = '#fff' }) {
     this.reachable = reachable; this.target = target; this.myPos = myPos; this.trail = trail; this.trailColor = color;
   }
+  /** 逐格天气图层：{ codes: 每格一个字符的天气串, img: { S|H|T|X: Image } }，传 null 关闭 */
+  setOverlay(ov) { this.overlay = ov || null; }
+
   setWeather(kind, intensity = 0.35) {
     if (kind !== this.weather) this.particles = [];
     this.weather = kind || 'sunny'; this.targetIntensity = intensity;
@@ -529,6 +534,21 @@ export class MapView {
     if (this.hover) {
       const q = this.center(this.hover.c, this.hover.r);
       ctx.save(); hexPath(ctx, q.x, q.y, s * 0.94); ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2.5; ctx.stroke(); ctx.restore();
+    }
+    // 各地天气图层（逐格天气模式）
+    if (this.overlay) {
+      const { codes, img } = this.overlay, cols = this.map.cols;
+      for (const t of this.map.tiles) {
+        const ch = codes[t.r * cols + t.c], tint = OVERLAY_TINT[ch];
+        if (!tint) continue;
+        const q = this.center(t.c, t.r);
+        ctx.save(); hexPath(ctx, q.x, q.y, s * 0.93); ctx.fillStyle = tint; ctx.fill(); ctx.restore();
+        const im = img && img[ch], z = s * 0.6;
+        if (im && im.complete && im.naturalWidth) {
+          ctx.save(); ctx.shadowColor = 'rgba(40,15,0,.8)'; ctx.shadowBlur = 6;
+          ctx.drawImage(im, q.x - z / 2, q.y - s * 0.8, z, z); ctx.restore();
+        }
+      }
     }
     // 计划目标
     if (this.target && this.myPos) {

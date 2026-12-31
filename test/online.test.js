@@ -5,8 +5,24 @@ const net = require('net');
 const crypto = require('crypto');
 const path = require('path');
 const assert = require('assert');
+const http = require('http');
+const os = require('os');
+const fs = require('fs');
 
 const PORT = 3999;
+const ADMIN_PW = 'test-admin-' + crypto.randomBytes(4).toString('hex');
+const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dg-test-'));
+
+function httpJson(method, url, body, token) {
+  return new Promise((res, rej) => {
+    const data = body ? JSON.stringify(body) : null;
+    const req = http.request({ host: '127.0.0.1', port: PORT, path: url, method,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) } }, r => {
+      let b = ''; r.on('data', d => { b += d; }); r.on('end', () => { try { res({ status: r.statusCode, body: JSON.parse(b) }); } catch (e) { rej(e); } });
+    });
+    req.on('error', rej); if (data) req.write(data); req.end();
+  });
+}
 
 class Client {
   constructor(name) { this.name = name; this.inbox = []; this.waiters = []; this.buf = Buffer.alloc(0); this.state = null; }
@@ -78,7 +94,7 @@ class Client {
 }
 
 (async () => {
-  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(PORT) }, stdio: 'pipe' });
+  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(PORT), ADMIN_PASSWORD: ADMIN_PW, DATA_DIR }, stdio: 'pipe' });
   let out = '';
   srv.stdout.on('data', d => { out += d; });
   await new Promise(r => { const iv = setInterval(() => { if (out.includes('已启动')) { clearInterval(iv); r(); } }, 50); });
@@ -88,6 +104,10 @@ class Client {
     A.send({ t: 'hello', pid: 'pa' }); B.send({ t: 'hello', pid: 'pb' });
     const hello = await A.wait(m => m.t === 'hello'); await B.wait(m => m.t === 'hello');
     assert.ok(hello.maps.length >= 5);
+    assert.strictEqual(hello.version.version, require('../package.json').version);
+    assert.ok(hello.version.changelog.length >= 1);
+    const ver = await httpJson('GET', '/api/version');
+    assert.strictEqual(ver.status, 200); assert.strictEqual(ver.body.version, hello.version.version);
 
     A.send({ t: 'create', name: '主持' });
     const s1 = await A.wait(m => m.t === 'state');
@@ -177,6 +197,28 @@ class Client {
     B2.close();
     console.log('  ✓ 断线后凭身份自动回到房间');
 
+    // 管理后台：未登录被拒绝；密码错误被拒绝；登录后可看到用户、房间与对局记录
+    assert.strictEqual((await httpJson('GET', '/api/admin/overview')).status, 401);
+    assert.strictEqual((await httpJson('POST', '/api/admin/login', { password: 'wrong' })).status, 401);
+    const login = await httpJson('POST', '/api/admin/login', { password: ADMIN_PW });
+    assert.strictEqual(login.status, 200); assert.ok(login.body.token);
+    const ov = (await httpJson('GET', '/api/admin/overview', null, login.body.token)).body;
+    assert.strictEqual(ov.server.version, hello.version.version);
+    assert.deepStrictEqual(ov.users.map(u => u.name).sort(), ['主持', '队员']);
+    assert.ok(ov.users.every(u => u.games === 1 && u.rooms === 1));
+    assert.strictEqual(ov.users.find(u => u.name === '主持').wins, 1);
+    const room = ov.rooms.find(r => r.code === code);
+    assert.ok(room); assert.strictEqual(room.phase, 'ended'); assert.strictEqual(room.map, '测试图');
+    assert.strictEqual(ov.games.length, 1);
+    const rec = ov.games[0];
+    assert.strictEqual(rec.status, 'ended'); assert.strictEqual(rec.room, code);
+    assert.deepStrictEqual(rec.teams.map(t => [t.name, t.status, t.score, t.members]).sort(),
+      [['红队', 'finished', 650, ['主持']], ['蓝队', 'dead', 0, ['队员']]]);
+    assert.ok(ov.online.length >= 1);
+    await httpJson('POST', '/api/admin/logout', null, login.body.token);
+    assert.strictEqual((await httpJson('GET', '/api/admin/overview', null, login.body.token)).status, 401);
+    console.log('  ✓ 版本信息；管理后台登录、用户/房间/对局记录、退出登录');
+
     await A.req({ t: 'lobby' });
     assert.strictEqual(A.state.room.phase, 'lobby');
     console.log('\n联机测试全部通过');
@@ -184,5 +226,6 @@ class Client {
     console.error('✗', e.message); process.exitCode = 1;
   } finally {
     A.close(); srv.kill();
+    setTimeout(() => { try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch { /* */ } }, 300);
   }
 })();

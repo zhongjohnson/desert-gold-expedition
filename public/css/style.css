@@ -55,6 +55,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--gold); box-shado
 .join-row input { flex: 1; text-transform: uppercase; letter-spacing: 6px; font-weight: 700; text-align: center; font-size: 18px; min-width: 0; }
 .home-links { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }
 .conn-state { font-size: 12px; color: var(--muted); }
+.ver-tag { font-size: 12px; color: var(--muted); }
+.ver-tag:empty { display: none; }
 .conn-state.on::before { content: "●"; color: var(--green); margin-right: 4px; }
 .conn-state.off::before { content: "●"; color: var(--red); margin-right: 4px; }
 
@@ -162,6 +164,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--gold); box-shado
 .wcell svg { width: 18px; height: 18px; }
 .wcell.today { border-color: var(--gold); box-shadow: 0 0 10px rgba(255, 207, 74, .45); background: rgba(255, 207, 74, .12); }
 .wcell.fc { background: rgba(80, 130, 200, .14); border-style: dashed; }
+.wcell.pick { cursor: pointer; }
+.wcell.pick:hover { border-color: rgba(190, 225, 255, .6); }
+.wcell.sel { border-color: #9fd2ff; box-shadow: 0 0 10px rgba(140, 200, 255, .55); background: rgba(90, 150, 220, .3); }
 .wcell .q { font-size: 15px; color: rgba(255, 230, 180, .35); font-weight: 700; }
 .timer { position: relative; width: 44px; height: 44px; flex: 0 0 auto; }
 .timer svg { width: 44px; height: 44px; transform: rotate(-90deg); }
@@ -344,7 +349,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--gold); box-shado
   .game-main { flex-direction: column; }
   .map-wrap { height: 58vh; flex: 0 0 58vh; }
   .side { width: auto; flex: 1 1 auto; border-left: none; overflow: visible; }
-  .weather-strip { display: none; }
+  .topbar { flex-wrap: wrap; }
+  .weather-strip { order: 10; flex: 1 0 100%; }
   .topbar .brand-sm { display: none; }
   .logo h1 { font-size: 42px; }
 }

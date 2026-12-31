@@ -40,12 +40,21 @@ const WICON = {
   hotstorm: `<svg viewBox="0 0 64 64">${sunSvg(46, 16, 8, '#ff6a2a', '#ffc090')}${SWIRL}</svg>`,
 };
 
+// 地图天气图层用的图片（由上面的 SVG 生成）
+const WCODE2KEY = { S: 'sunny', H: 'hot', T: 'storm', X: 'hotstorm' };
+const WIMG = Object.fromEntries(Object.entries(WCODE2KEY).map(([c, k]) => {
+  const im = new Image();
+  im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(WICON[k].replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '));
+  return [c, im];
+}));
+const MAPICON = `<svg viewBox="0 0 64 64"><g fill="none" stroke="#bfe0ff" stroke-width="4" stroke-linejoin="round"><path d="M8 16l16-6 16 6 16-6v38l-16 6-16-6-16 6z"/><path d="M24 10v38M40 16v38"/></g></svg>`;
+
 /* ---------------------------- 状态 ---------------------------- */
 const S = {
   pid: tabStore.get('dg_pid'), map: null, fields: null, defaultRules: null, state: null,
   chat: [], shopQty: {}, waterQty: 1, tab: 'log', unread: { team: 0, room: 0 },
   clockOffset: 0, lastTick: null, settingsFor: null, dayOpen: false, endShown: null,
-  prevInv: null, prevPhase: null, lastDayMsg: null,
+  prevInv: null, prevPhase: null, lastDayMsg: null, overlayDay: null,
 };
 
 /* ---------------------------- 网络 ---------------------------- */
@@ -72,6 +81,8 @@ function onMsg(m) {
     case 'hello':
       S.pid = m.pid; tabStore.set('dg_pid', m.pid);
       S.maps = m.maps; S.fields = m.fields; S.defaultRules = m.rules;
+      S.version = m.version || null;
+      if (S.version) $('#ver-tag').textContent = `v${S.version.version}`;
       break;
     case 'state': {
       const prevRoom = S.state?.room?.code;
@@ -85,7 +96,7 @@ function onMsg(m) {
       render();
       break;
     }
-    case 'started': sound.gong(); toast('远征开始！祝你们满载而归', 'good'); S.endShown = null; S.prevInv = null; break;
+    case 'started': sound.gong(); toast('远征开始！祝你们满载而归', 'good'); S.endShown = null; S.prevInv = null; S.overlayDay = null; break;
     case 'day': showDay(m); break;
     case 'chat': addChat(m.msg); break;
     case 'chat_history': S.chat = m.msgs || []; renderChat(); break;
@@ -129,6 +140,11 @@ function neighbors(c, r) {
   return d.map(([dc, dr]) => ({ c: c + dc, r: r + dr })).filter(p => { const t = tileAt(p.c, p.r); return t && t.type !== 'rock'; });
 }
 function tileAt(c, r) { return S.map && S.map.tiles.find(t => t.c === c && t.r === r); }
+function ovWeatherLine(tile) {
+  const g = S.state?.game; if (!g || !S.overlayDay) return '';
+  const codes = dayMapCodes(g, myTeam(), S.overlayDay), k = codes && WCODE2KEY[codes[tile.r * S.map.cols + tile.c]];
+  return k ? `<br><span style="color:#bfe0ff">第 ${S.overlayDay} 天此处：${WNAME[k]}</span>` : '';
+}
 function tileName(pos) { const t = pos && tileAt(pos.c, pos.r); return t ? S.map.info[t.type].name : '未知'; }
 function myTeam() { const st = S.state; return st?.game?.teams.find(t => t.id === st.me.teamId) || null; }
 function priceAt(R, type, item) {
@@ -238,9 +254,15 @@ function renderGame(st) {
     target: t && t.status === 'active' && t.plan.action === 'move' ? t.plan.target : null,
     myPos: t ? t.pos : null, trail: t ? t.trail : [], color: t ? t.color : '#fff',
   });
-  const lastW = g.weatherHistory.length ? g.weatherHistory[g.weatherHistory.length - 1].w : 'sunny';
+  const lastJ = t?.journal?.length ? t.journal[t.journal.length - 1] : null;
+  const lastW = g.regional ? (lastJ?.weather || 'sunny') : g.weatherHistory.length ? g.weatherHistory[g.weatherHistory.length - 1].w : 'sunny';
   if (!S.dayOpen) { mapView.setWeather(lastW, 0.3); sound.setWind(WIND[lastW] * 0.5); }
-  $('#map-hint').textContent = canPlan
+  const ovCodes = S.overlayDay ? dayMapCodes(g, t, S.overlayDay) : null;
+  if (!ovCodes) S.overlayDay = null;
+  mapView.setOverlay(ovCodes ? { codes: ovCodes, img: WIMG } : null);
+  $('#map-hint').textContent = ovCodes
+    ? `正在显示第 ${S.overlayDay} 天各地天气（再次点击天气条上的这一天关闭）`
+    : canPlan
     ? (t.lost ? '队伍在墓道中迷失方向，今天只能原地徘徊' : t.plan.action === 'move' ? `已选择前往：${tileName(t.plan.target)}（可点击其他相邻格更改）` : '点击闪烁的相邻格子规划前进路线')
     : (t && t.locked && g.phase === 'planning' ? '计划已锁定，等待其他队伍…' : '');
 
@@ -265,13 +287,32 @@ function renderGame(st) {
 
 const WIND = { sunny: 0.06, hot: 0.05, storm: 0.55, hotstorm: 0.5 };
 
+/** 逐格天气模式下某一天可查看的各地天气串（已过去的日子人人可看；未来需老人预报或上帝视角） */
+function dayMapCodes(g, t, d) {
+  if (!g.regional) return null;
+  const past = g.weatherHistory.find(x => x.day === d);
+  if (past) return past.map || null;
+  if (g.fullWeather?.map?.[d]) return g.fullWeather.map[d];
+  return t?.forecastMap?.[d] || null;
+}
+
 function renderWeatherStrip(g, R, t) {
   const cells = [];
   const fc = (t && t.forecast) || {};
   const full = g.fullWeather;
+  const lived = Object.fromEntries((t?.journal || []).map(j => [j.day, j.weather]));
   for (let d = 1; d <= R.totalDays; d++) {
     const past = g.weatherHistory.find(x => x.day === d);
     let inner, cls = 'wcell', title = `第 ${d} 天`;
+    if (g.regional) {
+      const codes = dayMapCodes(g, t, d);
+      if (past) { inner = lived[d] ? WICON[lived[d]] : MAPICON; title += lived[d] ? `：你遇到了${WNAME[lived[d]]}` : ''; }
+      else if (codes) { inner = MAPICON; cls += ' fc'; title += full?.map ? '（剧本）' : '（老人预报）'; }
+      else inner = '<span class="q">?</span>';
+      if (codes) { cls += ' pick'; title += ' · 点击在地图上查看各地天气'; if (S.overlayDay === d) cls += ' sel'; }
+      cells.push(`<div class="${cls}${d === g.day && g.phase === 'planning' ? ' today' : ''}" title="${title}"${codes ? ` data-act="wday" data-day="${d}"` : ''}>${inner}<span>${d}</span></div>`);
+      continue;
+    }
     if (past) { inner = WICON[past.w]; title += `：沙漠 ${WNAME[past.w]}，王陵 ${WNAME[past.tomb]}`; }
     else if (full && full.desert[d]) { inner = WICON[full.desert[d]]; cls += ' fc'; title += `（剧本）：${WNAME[full.desert[d]]}`; }
     else if (fc[d]) { inner = WICON[fc[d]]; cls += ' fc'; title += `（老人预报）：沙漠 ${WNAME[fc[d]]}`; }
@@ -350,7 +391,7 @@ function planPanel(t, R, g) {
     `<button class="btn act ${a === 'move' ? 'sel' : ''}" data-act="move-hint" ${t.locked || t.lost ? 'disabled' : ''}><span class="ic">🐪</span><span>前进<small>${a === 'move' ? '→ ' + esc(tileName(t.plan.target)) : '在地图上点选相邻格'}</small></span></button>`,
     btn('stay', '⛺', '原地休整', '停留一天'),
     btn('mine', '⛏️', '挖金', `每天 ${R.goldPerDay} 块`, type === 'mountain'),
-    btn('oldman', '🧓', '拜访神秘老人', `透露 ${R.oldManForecastDays} 天天气`, type === 'base' && R.oldManForecastDays > 0),
+    btn('oldman', '🧓', '拜访神秘老人', R.regionalWeather ? `透露 ${R.oldManForecastDays} 天各地天气` : `透露 ${R.oldManForecastDays} 天天气`, type === 'base' && R.oldManForecastDays > 0),
   ].join('');
   const pref = t.plan.stormPref;
   let summary;
@@ -439,8 +480,10 @@ function showDay(m) {
   card.className = 'modal-card day-card' + (mine?.dead ? ' dead' : '');
   card.innerHTML = `
     <div class="weather-big"><div class="flip"><div class="face ${w}">${WICON[w]}</div></div></div>
-    <h2>${mine?.dead ? '全军覆没' : WNAME[w]}</h2>
-    <div class="sub">第 ${m.day} 天 · 沙漠 ${WNAME[m.weather]}${m.tombWeather !== m.weather ? ` <span class="tomb-line">｜王陵 ${WNAME[m.tombWeather]}</span>` : ''}</div>
+    <h2>${mine?.dead ? '全军覆没' : m.regional && !mine ? '各地天气不同' : WNAME[w]}</h2>
+    <div class="sub">${m.regional
+      ? `第 ${m.day} 天 · ${mine ? `你们所在的${esc(tileName(mine.from))}：${WNAME[w]}` : '每个位置的天气各不相同'} <span class="tomb-line">｜点击天气条可查看各地天气</span>`
+      : `第 ${m.day} 天 · 沙漠 ${WNAME[m.weather]}${m.tombWeather !== m.weather ? ` <span class="tomb-line">｜王陵 ${WNAME[m.tombWeather]}</span>` : ''}`}</div>
     ${mine && mine.cons ? `<div class="cons-row"><span>${ICONS.water} −${mine.cons.water}</span><span>${ICONS.food} −${mine.cons.food}</span>${mine.used ? `<span>${ICONS[mine.used]} 使用1次</span>` : ''}</div>` : ''}
     ${notes ? `<div class="day-notes">${notes}</div>` : mine ? '' : '<div class="day-notes muted">你正在观战。</div>'}
     ${othersDead.length ? `<p class="bad" style="color:#ff8f80">☠ ${othersDead.map(esc).join('、')} 未能挺过这一天……</p>` : ''}
@@ -485,19 +528,27 @@ function showEnd() {
     <td class="tn" style="--c:${t.color}"><span class="dot"></span><div>${esc(t.name)}<div class="why">${STATUS_TXT[t.status]}${t.reason ? ' · ' + esc(t.reason) : ''}</div></div></td>
     <td>${t.money ?? '-'}</td><td>${t.inv ? t.inv.gold : '-'}</td><td>${t.inv ? t.inv.relic : '-'}</td><td>${t.score ?? 0}</td></tr>`).join('');
   const wf = g.fullWeather;
-  const wrow = wf ? wf.desert.slice(1).map((w, i) => `<div class="wcell" title="第${i + 1}天：沙漠 ${WNAME[w]}，王陵 ${WNAME[wf.tomb[i + 1]]}">${WICON[w]}<span>${i + 1}</span></div>`).join('') : '';
+  const wrow = g.regional ? '' : wf ? wf.desert.slice(1).map((w, i) => `<div class="wcell" title="第${i + 1}天：沙漠 ${WNAME[w]}，王陵 ${WNAME[wf.tomb[i + 1]]}">${WICON[w]}<span>${i + 1}</span></div>`).join('') : '';
   const mine = myTeam();
   $('#end-card').innerHTML = `<button class="close" data-close>×</button>
     <h2>远征落幕</h2>
     <p class="muted" style="text-align:center;margin:0">只有在 ${R.totalDays} 天内平安返回大本营的队伍才计入成绩 · 黄金每块 ${R.items.gold.value} · 古玉每件 ${R.items.relic.value}</p>
     <table class="rank"><tr><th>名次</th><th style="text-align:left">队伍</th><th>资金</th><th>黄金</th><th>古玉</th><th>最终成绩</th></tr>${rows}</table>
     ${wrow ? `<h3 style="text-align:center;color:var(--sand);margin:16px 0 0;font-size:14px">本局天气剧本</h3><div class="end-weather">${wrow}</div>` : ''}
+    ${g.regional ? '<p class="muted" style="text-align:center;margin:14px 0 0">本局各地天气不同：关闭此窗口后，点击顶部天气条上的任意一天，即可在地图上回看当天各地的天气。</p>' : ''}
     <div class="end-actions">${st.me.isHost ? '<button class="btn gold" data-act="lobby">↺ 返回大厅再来一局</button>' : ''}<button class="btn ghost" data-close>查看地图</button></div>`;
   $('#modal-end').classList.add('show');
   if (mine && mine.status === 'finished' && mine.score > 0) sound.victory(); else sound.mystery();
 }
 
 /* ============================ 规则 ============================ */
+function versionHTML(v) {
+  if (!v) return '<h2>ℹ 版本信息</h2><p class="muted">正在连接服务器…</p>';
+  const log = (v.changelog || []).map(c => `<h3>v${esc(c.version)} <span class="muted small">${esc(c.date)}</span></h3><ul>${c.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>`).join('');
+  return `<h2>ℹ 沙海金途 v${esc(v.version)}</h2>
+  <p class="muted">${v.commit ? `构建 ${esc(v.commit)} · ` : ''}多人在线沙漠掘金团队沙盘</p>${log}`;
+}
+
 function rulesHTML(R) {
   const it = R.items, C = R.consumption, SC = R.stormCompass, vm = R.villagePriceMultiplier;
   return `<h2>📜 远征规则</h2>
@@ -505,7 +556,7 @@ function rulesHTML(R) {
   <div class="tip">核心考验：计划与执行、信息收集、风险评估与团队决策。各队同时决策，当天的天气在所有队伍确认计划后才揭晓。</div>
   <h3>🗺 地图与移动</h3>
   <ul><li>每一格代表一天的路程，每天只能移动到<b>相邻</b>一格，或原地停留。</li>
-  <li><b>大本营</b>：可买水、食物、帐篷、指南针；风和日丽；可花一天拜访神秘老人，获知未来 ${R.oldManForecastDays} 天沙漠天气。</li>
+  <li><b>大本营</b>：可买水、食物、帐篷、指南针；风和日丽；可花一天拜访神秘老人，获知未来 ${R.oldManForecastDays} 天${R.regionalWeather ? '各地' : '沙漠'}天气。</li>
   <li><b>村庄</b>：只卖水和食物，价格为大本营的 ${vm} 倍。</li>
   <li><b>绿洲</b>：免费取水（受负重限制），没有食物。</li>
   <li><b>王陵</b>：穿越王陵是捷径，但天气多变——${R.tombHarshEveryOtherDay ? '每隔一天必然出现高温或沙尘暴，' : ''}在此过夜有 ${Math.round(R.tombEventChance * 100)}% 概率触发随机事件（古玉、古井、机关、迷路……）。</li>
@@ -528,7 +579,8 @@ function rulesHTML(R) {
   <tr><td>${SC.storm.water}</td><td>${SC.storm.food}</td><td>使用指南针：可按计划前进（消耗一次指南针）</td></tr>
   <tr><td rowspan="2">高温沙暴</td><td>${C.hot.water}</td><td>${C.hot.food}</td><td>使用帐篷：原地扎营</td></tr>
   <tr><td>${SC.hotstorm.water}</td><td>${SC.hotstorm.food}</td><td>使用指南针：可按计划前进</td></tr></table>
-  <ul><li>遭遇沙尘暴时<b>既没有帐篷也没有指南针</b>，全队被黄沙掩埋。</li>
+  <ul>${R.regionalWeather ? '<li><b>各地天气不同</b>：本局同一天每个位置的天气各自随机，队伍按<b>当天出发时所在格子</b>的天气消耗与行动；老人会透露未来几天<b>各地</b>的天气，点击顶部天气条即可在地图上查看。</li>' : ''}
+  <li>遭遇沙尘暴时<b>既没有帐篷也没有指南针</b>，全队被黄沙掩埋。</li>
   <li>计划前进时可选择优先使用指南针或帐篷；计划停留则优先使用帐篷。沙暴中无法挖金。</li>
   <li>每天<b>先消耗、后补给</b>：当天的水或食物不足以支付消耗，全队葬身沙海。</li>
   <li>天气对所有队伍相同（大本营永远晴朗，王陵另有规律），事先无人知晓——除非你去拜访神秘老人。</li></ul>
@@ -536,7 +588,8 @@ function rulesHTML(R) {
   <ul><li>回到大本营后可随时宣布结束远征，成绩 = 资金 + 黄金价值 + 古玉价值。</li>
   <li>第 ${R.totalDays} 天结束时仍未回到大本营的队伍、以及中途覆没的队伍，成绩为 0。</li>
   <li>每天的决策时限为 ${R.dayTimer ? R.dayTimer + ' 秒' : '不限'}，超时未锁定的队伍按当前计划执行（默认原地停留）。</li></ul>
-  <div class="tip">规则数值依据培训中通行的「沙漠掘金」沙盘整理；各机构版本略有差异，主持人可在大厅中调整。</div>`;
+  <div class="tip">规则数值依据培训中通行的「沙漠掘金」沙盘整理；各机构版本略有差异，主持人可在大厅中调整。</div>
+  ${S.version ? `<p class="muted small" style="text-align:right;margin:10px 0 0"><button class="link small" data-open="version">沙海金途 v${esc(S.version.version)} · 更新日志</button></p>` : ''}`;
 }
 
 /* ============================ 聊天 ============================ */
@@ -605,7 +658,7 @@ mapView.onHover = (tile, e) => {
   const here = (S.state?.game?.teams || []).filter(t => t.pos && t.pos.c === tile.c && t.pos.r === tile.r);
   const t = myTeam();
   const reach = t && t.status === 'active' && !t.locked && neighbors(t.pos.c, t.pos.r).some(p => p.c === tile.c && p.r === tile.r);
-  tip.innerHTML = `<b>${esc(info.name)}</b><br>${esc(info.desc)}${here.length ? `<br><span style="color:var(--sand)">此处：${here.map(x => `<span style="color:${x.color}">${esc(x.name)}</span>`).join('、')}</span>` : ''}${reach ? '<br><span style="color:var(--gold)">▶ 点击规划前往此处</span>' : ''}`;
+  tip.innerHTML = `<b>${esc(info.name)}</b><br>${esc(info.desc)}${here.length ? `<br><span style="color:var(--sand)">此处：${here.map(x => `<span style="color:${x.color}">${esc(x.name)}</span>`).join('、')}</span>` : ''}${ovWeatherLine(tile)}${reach ? '<br><span style="color:var(--gold)">▶ 点击规划前往此处</span>' : ''}`;
   const box = $('#map-wrap').getBoundingClientRect();
   let x = e.clientX - box.left + 16, y = e.clientY - box.top + 16;
   if (x + 250 > box.width) x -= 270;
@@ -618,6 +671,7 @@ document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act],[data-open],[data-close],[data-sound],.tab');
   if (!el) return;
   if (el.matches('.btn, .tab, .link')) sound.click();
+  if (el.dataset.open === 'version') { $('#rules-content').innerHTML = versionHTML(S.version); $('#modal-rules').classList.add('show'); return; }
   if (el.dataset.open === 'rules') { $('#rules-content').innerHTML = rulesHTML(S.state?.rules || S.defaultRules); $('#modal-rules').classList.add('show'); return; }
   if (el.hasAttribute('data-close')) { el.closest('.modal').classList.remove('show'); return; }
   if (el.dataset.sound) {
@@ -664,6 +718,12 @@ document.addEventListener('click', async e => {
     case 'force': if (await confirmBox('立即结算今天？未锁定的队伍将按当前计划执行。')) send({ t: 'force' }); break;
     case 'lobby': send({ t: 'lobby' }); $('#modal-end').classList.remove('show'); break;
     case 'show-end': showEnd(); break;
+    case 'wday': {
+      const d = Number(el.dataset.day);
+      S.overlayDay = S.overlayDay === d ? null : d;
+      render();
+      break;
+    }
     case 'map-pick': if (S.state?.me?.isHost && !el.classList.contains('sel')) send({ t: 'map_select', id: el.dataset.id }); break;
   }
 });
