@@ -4,6 +4,10 @@ const { execSync } = require('child_process');
 const pkg = require('../package.json');
 
 const CHANGELOG = [
+  { version: '1.3.1', date: '2026-12-31', items: [
+    '购买、取水数量可以直接输入，回车即可购买',
+    '修复手机上点击按钮后页面自动滚回顶部的问题；他人操作刷新界面时不再打断输入',
+  ] },
   { version: '1.3.0', date: '2026-12-31', items: [
     '统计数据可保存到 Postgres 数据库（设置 DATABASE_URL，推荐 Neon 免费版），服务器重启不再丢失',
     '数据库不可用、被清空或表被删除时游戏照常进行，统计先存在内存中，恢复后自动合并写回',

@@ -302,7 +302,14 @@ function renderGame(st) {
   } else side.push(spectatorPanel(st));
   side.push(othersPanel(g, me));
   if (me.isHost) side.push(hostPanel(st));
+  // 正在输入数量时收到状态更新：重绘后恢复焦点与光标，避免输入被打断、手机键盘收起
+  const ae = document.activeElement;
+  const keep = ae && ae.classList && ae.classList.contains('qty-in') ? { k: ae.dataset.qty, v: ae.value, s: ae.selectionStart, e: ae.selectionEnd } : null;
   $('#side-content').innerHTML = side.join('');
+  if (keep) {
+    const n = $(`#side-content .qty-in[data-qty="${keep.k}"]`);
+    if (n) { n.value = keep.v; n.focus({ preventScroll: true }); try { n.setSelectionRange(keep.s, keep.e); } catch { /* */ } }
+  }
   bumpInventory(t);
   renderJournal(t, g);
 
@@ -362,10 +369,57 @@ function renderWeatherStrip(g, R, t) {
     if (d === g.day && g.phase === 'planning') cls += ' today';
     cells.push(`<div class="${cls}" title="${title}">${inner}<span>${d}</span></div>`);
   }
-  $('#weather-strip').innerHTML = cells.join('');
-  const today = $('#weather-strip .today');
-  if (today) today.scrollIntoView({ block: 'nearest', inline: 'center' });
+  const strip = $('#weather-strip');
+  const keepLeft = strip.scrollLeft;
+  strip.innerHTML = cells.join('');
+  // 只在天数变化时把「今天」滚到天气条中间。注意不能用 scrollIntoView：
+  // 它会连带滚动整个页面，手机上每次刷新都会把页面拉回顶部
+  const key = (S.state?.room?.code || '') + ':' + g.day;
+  const today = strip.querySelector('.today');
+  if (today && S.stripKey !== key) {
+    S.stripKey = key;
+    strip.scrollLeft = Math.max(0, today.offsetLeft - strip.offsetLeft - (strip.clientWidth - today.offsetWidth) / 2);
+  } else strip.scrollLeft = keepLeft;
 }
+
+/* ---------------------------- 数量输入 ---------------------------- */
+// key 为物品名，或 'oasis'（绿洲取水）。输入框可直接键入数字，−/+/⤒ 只改输入框，不重绘整个侧栏
+const qtyGet = key => key === 'oasis' ? S.waterQty : S.shopQty[key];
+const qtySet = (key, v) => { if (key === 'oasis') S.waterQty = v; else S.shopQty[key] = v; };
+function stepper(key, q, max) {
+  return `<div class="stepper" data-max="${max}"><button data-act="qty" data-qkey="${key}" data-d="-1" aria-label="减少">−</button><input class="qty-in" data-qty="${key}" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" value="${q === '' ? '' : q}" aria-label="数量"><button data-act="qty" data-qkey="${key}" data-d="1" aria-label="增加">+</button><button data-act="qty-max" data-qkey="${key}" title="最大" aria-label="最大">⤒</button></div>`;
+}
+/** 重绘时显示的数量：不超过当前最多可买数（钱或负重变化后自动收回），正在输入的空值保留 */
+function capQty(v, max) { if (v === '') return ''; v = Number(v) || 1; return max >= 1 ? Math.min(v, max) : v; }
+function clampQty(v, max) { v = Math.floor(Number(v) || 0); if (max >= 1) v = Math.min(v, max); return Math.max(1, v); }
+function stepQty(btn, d) {
+  const box = btn.closest('.stepper'), inp = box.querySelector('.qty-in'), key = btn.dataset.qkey, max = Number(box.dataset.max);
+  const v = d === Infinity ? Math.max(1, max) : clampQty((Number(inp.value) || 0) + d, max);
+  inp.value = v; qtySet(key, v);
+}
+/** 购买/取水时读取数量：以输入框为准，空或 0 当作 1 */
+function readQty(key) {
+  const inp = $(`#side-content .qty-in[data-qty="${key}"]`);
+  const v = Math.max(1, Math.floor(Number(inp ? inp.value : qtyGet(key)) || 1));
+  qtySet(key, v); if (inp) inp.value = v;
+  return v;
+}
+document.addEventListener('input', e => {
+  const inp = e.target.closest && e.target.closest('.qty-in'); if (!inp) return;
+  const digits = inp.value.replace(/\D/g, '').slice(0, 4);
+  if (digits !== inp.value) inp.value = digits;
+  qtySet(inp.dataset.qty, digits === '' ? '' : Number(digits));
+});
+document.addEventListener('change', e => {
+  const inp = e.target.closest && e.target.closest('.qty-in'); if (!inp) return;
+  const v = clampQty(inp.value, Number(inp.closest('.stepper').dataset.max));
+  inp.value = v; qtySet(inp.dataset.qty, v);
+});
+document.addEventListener('keydown', e => {
+  const inp = e.target.closest && e.target.closest('.qty-in'); if (!inp || e.key !== 'Enter') return;
+  e.preventDefault();
+  inp.closest('.shop-row')?.querySelector('[data-act="buy"],[data-act="water"]')?.click();
+});
 
 function teamPanel(t, R) {
   const cap = R.capacity, w = t.weight, pct = Math.min(100, w / cap * 100);
@@ -399,20 +453,21 @@ function locationPanel(t, R) {
     const items = ['water', 'food', 'tent', 'compass'].filter(k => priceAt(R, type, k) != null);
     const free = R.capacity - t.weight;
     body += items.map(k => {
-      const it = R.items[k], price = priceAt(R, type, k), q = S.shopQty[k] || 1;
+      const it = R.items[k], price = priceAt(R, type, k);
       const max = Math.max(0, Math.min(Math.floor(t.money / price), Math.floor(free / it.weight)));
+      const q = capQty(S.shopQty[k], max);
       return `<div class="shop-row">${ICONS[k]}<div><div class="nm">${esc(it.name)} <span class="meta">${price} 金币 / ${it.weight} 磅${it.uses ? ` · 可用${it.uses}次` : ''}</span></div>
         <div class="meta">最多还能买 ${max} ${it.unit}</div></div>
-        <div class="stepper"><button data-act="qty" data-item="${k}" data-d="-1">−</button><span>${q}</span><button data-act="qty" data-item="${k}" data-d="1">+</button><button data-act="qty-max" data-item="${k}" data-max="${max}" title="最大">⤒</button></div>
+        ${stepper(k, q, max)}
         <button class="btn tiny gold" data-act="buy" data-item="${k}" ${max < 1 ? 'disabled' : ''}>购买</button></div>`;
     }).join('');
     if (type === 'village') body += `<p class="loc-desc" style="margin-top:6px">村庄价格为大本营的 ${R.villagePriceMultiplier} 倍。</p>`;
   }
   if (type === 'oasis') {
     const max = Math.floor((R.capacity - t.weight) / R.items.water.weight);
-    const q = Math.min(Math.max(1, S.waterQty), Math.max(1, max));
+    const q = capQty(S.waterQty, max);
     body += `<div class="shop-row">${ICONS.water}<div><div class="nm">免费取水</div><div class="meta">骆驼还能驮 ${max} 箱水</div></div>
-      <div class="stepper"><button data-act="wq" data-d="-1">−</button><span>${q}</span><button data-act="wq" data-d="1">+</button><button data-act="wq-max" data-max="${max}">⤒</button></div>
+      ${stepper('oasis', q, max)}
       <button class="btn tiny gold" data-act="water" ${max < 1 ? 'disabled' : ''}>取水</button></div>`;
   }
   if (type === 'base') {
@@ -739,12 +794,10 @@ document.addEventListener('click', async e => {
   switch (act) {
     case 'team-join': send({ t: 'team_join', teamId: el.dataset.id }); sound.join(); break;
     case 'team-leave': send({ t: 'team_join', teamId: null }); break;
-    case 'qty': S.shopQty[item] = Math.max(1, (S.shopQty[item] || 1) + Number(el.dataset.d) * (e.shiftKey ? 5 : 1)); renderGame(S.state); break;
-    case 'qty-max': S.shopQty[item] = Math.max(1, Number(el.dataset.max)); renderGame(S.state); break;
-    case 'buy': send({ t: 'buy', item, qty: S.shopQty[item] || 1 }); break;
-    case 'wq': S.waterQty = Math.max(1, S.waterQty + Number(el.dataset.d)); renderGame(S.state); break;
-    case 'wq-max': S.waterQty = Math.max(1, Number(el.dataset.max)); renderGame(S.state); break;
-    case 'water': send({ t: 'water', qty: S.waterQty }); break;
+    case 'qty': stepQty(el, Number(el.dataset.d) * (e.shiftKey ? 5 : 1)); break;
+    case 'qty-max': stepQty(el, Infinity); break;
+    case 'buy': send({ t: 'buy', item, qty: readQty(item) }); break;
+    case 'water': send({ t: 'water', qty: readQty('oasis') }); break;
     case 'drop': {
       const n = Math.min(e.shiftKey ? 5 : 1, invCount(t, item));
       if (item === 'gold' || item === 'relic') { if (!(await confirmBox(`确定要丢弃 ${n} ${S.state.rules.items[item].unit}${S.state.rules.items[item].name}吗？`))) return; }
