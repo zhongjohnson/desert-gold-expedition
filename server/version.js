@@ -4,6 +4,9 @@ const { execSync } = require('child_process');
 const pkg = require('../package.json');
 
 const CHANGELOG = [
+  { version: '1.3.2', date: '2026-12-31', items: [
+    '电脑端购买、取水数量框改为明显的输入框样式，可直接点击输入数量，回车确认',
+  ] },
   { version: '1.3.1', date: '2026-12-31', items: [
     '购买、取水数量可以直接输入，回车即可购买',
     '修复手机上点击按钮后页面自动滚回顶部的问题；他人操作刷新界面时不再打断输入',
