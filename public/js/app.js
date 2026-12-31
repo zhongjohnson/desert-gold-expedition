@@ -387,7 +387,7 @@ function renderWeatherStrip(g, R, t) {
 const qtyGet = key => key === 'oasis' ? S.waterQty : S.shopQty[key];
 const qtySet = (key, v) => { if (key === 'oasis') S.waterQty = v; else S.shopQty[key] = v; };
 function stepper(key, q, max) {
-  return `<div class="stepper" data-max="${max}"><button data-act="qty" data-qkey="${key}" data-d="-1" aria-label="减少">−</button><input class="qty-in" data-qty="${key}" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" value="${q === '' ? '' : q}" aria-label="数量"><button data-act="qty" data-qkey="${key}" data-d="1" aria-label="增加">+</button><button data-act="qty-max" data-qkey="${key}" title="最大" aria-label="最大">⤒</button></div>`;
+  return `<div class="stepper" data-max="${max}"><button data-act="qty" data-qkey="${key}" data-d="-1" aria-label="减少">−</button><input class="qty-in" data-qty="${key}" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" value="${q === '' ? '' : q}" title="可直接输入数量，按回车确认" aria-label="数量"><button data-act="qty" data-qkey="${key}" data-d="1" aria-label="增加">+</button><button data-act="qty-max" data-qkey="${key}" title="最大" aria-label="最大">⤒</button></div>`;
 }
 /** 重绘时显示的数量：不超过当前最多可买数（钱或负重变化后自动收回），正在输入的空值保留 */
 function capQty(v, max) { if (v === '') return ''; v = Number(v) || 1; return max >= 1 ? Math.min(v, max) : v; }
