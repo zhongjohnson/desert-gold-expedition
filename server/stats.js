@@ -98,7 +98,7 @@ function gameStarted(room) {
     host: room.players.get(room.hostPid)?.name || '',
     startedAt: Date.now(), endedAt: null, status: 'playing',
     day: g.day, totalDays: room.rules.totalDays,
-    options: { regionalWeather: !!room.rules.regionalWeather, dayTimer: room.rules.dayTimer, customWeather: !!room.rules.customWeather },
+    options: { weatherMode: room.rules.weatherMode, regionalWeather: !!room.rules.regionalWeather, dayTimer: room.rules.dayTimer, customWeather: !!room.rules.customWeather },
     players: room.players.size,
     spectators: [...room.players.values()].filter(p => !p.teamId).map(p => p.name),
     teams: teamSummary(room),

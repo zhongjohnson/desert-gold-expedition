@@ -57,6 +57,31 @@ const S = {
   prevInv: null, prevPhase: null, lastDayMsg: null, overlayDay: null,
 };
 
+/* ---------------------------- 访问计数 ---------------------------- */
+// 使用 Vercount（免费、免注册，https://vercount.one）按域名统计浏览量与访客数。
+// 本机与局域网地址不加载（否则会和所有人的 localhost 共用一个计数），加 ?counter=1 可强制开启以便测试。
+// 脚本拿到数据后会填进两个 span；拿到数字才显示，最多等 20 秒，失败则保持隐藏。
+(function watchVisitCount() {
+  const box = $('#visit-count'); if (!box) return;
+  const h = location.hostname;
+  const local = h === 'localhost' || h.endsWith('.localhost') || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?$)/.test(h);
+  if (local && !/[?&]counter=1\b/.test(location.search)) return;
+  const sc = document.createElement('script');
+  sc.src = 'https://events.vercount.one/js'; sc.defer = true;
+  document.head.appendChild(sc);
+  const pv = $('#vercount_value_site_pv'), uv = $('#vercount_value_site_uv');
+  const ok = el => /^\d[\d,]*$/.test(el.textContent.trim());
+  const check = () => {
+    if (ok(pv)) box.classList.add('show');
+    $('#visit-count .uv-part').classList.toggle('hidden', !ok(uv));
+    return ok(pv) && ok(uv);
+  };
+  const mo = new MutationObserver(() => { if (check()) mo.disconnect(); });
+  mo.observe(box, { childList: true, subtree: true, characterData: true });
+  setTimeout(() => mo.disconnect(), 20000);
+  check();
+})();
+
 /* ---------------------------- 网络 ---------------------------- */
 let ws = null, retry = 0;
 function connect() {
@@ -222,15 +247,17 @@ function buildSettings(st) {
     const nums = S.fields.numbers.map(([k, label, min, max, step]) =>
       `<label>${esc(label)}<input type="number" data-key="${k}" min="${min}" max="${max}" step="${step}"></label>`).join('');
     const bools = S.fields.bools.map(([k, label]) => `<label class="check"><input type="checkbox" data-key="${k}">${esc(label)}</label>`).join('');
-    form.innerHTML = nums + bools +
+    const selects = (S.fields.selects || []).map(([k, label, opts]) =>
+      `<label class="full sel">${esc(label)}<select data-key="${k}">${opts.map(([v, txt]) => `<option value="${esc(v)}">${esc(txt)}</option>`).join('')}</select></label>`).join('');
+    form.innerHTML = selects + nums + bools +
       `<label class="full">自定义天气剧本（留空为随机。晴=晴天 热=高温 暴=沙尘暴 炎=高温沙暴，如「晴晴热暴晴…」）<input data-key="customWeather" maxlength="200" placeholder="随机"></label>`;
-    form.querySelectorAll('input').forEach(inp => inp.addEventListener('change', () => {
+    form.querySelectorAll('input,select').forEach(inp => inp.addEventListener('change', () => {
       const k = inp.dataset.key;
       const v = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? Number(inp.value) : inp.value;
       send({ t: 'settings', settings: { [k]: v } });
     }));
   }
-  form.querySelectorAll('input').forEach(inp => {
+  form.querySelectorAll('input,select').forEach(inp => {
     inp.disabled = !me.isHost;
     if (document.activeElement === inp) return;
     const v = room.settings[inp.dataset.key];
@@ -296,6 +323,20 @@ function dayMapCodes(g, t, d) {
   return t?.forecastMap?.[d] || null;
 }
 
+/** 同类地形模式：从逐格天气串里读出每类地形的天气，返回 [[地形名, 天气], ...] */
+function typesFromCodes(codes) {
+  if (!codes || !S.map) return [];
+  const seen = new Map();
+  for (const tl of S.map.tiles) {
+    if (seen.has(tl.type)) continue;
+    const k = WCODE2KEY[codes[tl.r * S.map.cols + tl.c]];
+    if (k) seen.set(tl.type, k);
+  }
+  const order = ['base', 'desert', 'village', 'oasis', 'tomb', 'mountain'];
+  return [...seen].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([type, k]) => [S.map.info[type]?.name || type, k]);
+}
+const typesLine = codes => typesFromCodes(codes).map(([n, k]) => `${n}${WNAME[k]}`).join(' · ');
+
 function renderWeatherStrip(g, R, t) {
   const cells = [];
   const fc = (t && t.forecast) || {};
@@ -309,6 +350,7 @@ function renderWeatherStrip(g, R, t) {
       if (past) { inner = lived[d] ? WICON[lived[d]] : MAPICON; title += lived[d] ? `：你遇到了${WNAME[lived[d]]}` : ''; }
       else if (codes) { inner = MAPICON; cls += ' fc'; title += full?.map ? '（剧本）' : '（老人预报）'; }
       else inner = '<span class="q">?</span>';
+      if (codes && g.weatherMode === 'type') title += `：${typesLine(codes)}`;
       if (codes) { cls += ' pick'; title += ' · 点击在地图上查看各地天气'; if (S.overlayDay === d) cls += ' sel'; }
       cells.push(`<div class="${cls}${d === g.day && g.phase === 'planning' ? ' today' : ''}" title="${title}"${codes ? ` data-act="wday" data-day="${d}"` : ''}>${inner}<span>${d}</span></div>`);
       continue;
@@ -467,6 +509,12 @@ function journalEntry(j) {
 }
 
 /* ============================ 每日结算 ============================ */
+function typesFromTypes(types) {
+  const order = ['base', 'desert', 'village', 'oasis', 'tomb', 'mountain'];
+  return Object.entries(types).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
+    .map(([type, k]) => `<span title="${esc(WNAME[k])}">${WICON[k]}${esc(S.map?.info[type]?.name || type)}</span>`).join('');
+}
+
 function showDay(m) {
   S.lastDayMsg = m;
   const mine = m.mine;
@@ -482,8 +530,9 @@ function showDay(m) {
     <div class="weather-big"><div class="flip"><div class="face ${w}">${WICON[w]}</div></div></div>
     <h2>${mine?.dead ? '全军覆没' : m.regional && !mine ? '各地天气不同' : WNAME[w]}</h2>
     <div class="sub">${m.regional
-      ? `第 ${m.day} 天 · ${mine ? `你们所在的${esc(tileName(mine.from))}：${WNAME[w]}` : '每个位置的天气各不相同'} <span class="tomb-line">｜点击天气条可查看各地天气</span>`
+      ? `第 ${m.day} 天 · ${mine ? `你们所在的${esc(tileName(mine.from))}：${WNAME[w]}` : m.mode === 'type' ? '各类地形天气不同' : '每个位置的天气各不相同'} <span class="tomb-line">｜点击天气条可查看各地天气</span>`
       : `第 ${m.day} 天 · 沙漠 ${WNAME[m.weather]}${m.tombWeather !== m.weather ? ` <span class="tomb-line">｜王陵 ${WNAME[m.tombWeather]}</span>` : ''}`}</div>
+    ${m.mode === 'type' && m.types ? `<div class="type-weather">${typesFromTypes(m.types)}</div>` : ''}
     ${mine && mine.cons ? `<div class="cons-row"><span>${ICONS.water} −${mine.cons.water}</span><span>${ICONS.food} −${mine.cons.food}</span>${mine.used ? `<span>${ICONS[mine.used]} 使用1次</span>` : ''}</div>` : ''}
     ${notes ? `<div class="day-notes">${notes}</div>` : mine ? '' : '<div class="day-notes muted">你正在观战。</div>'}
     ${othersDead.length ? `<p class="bad" style="color:#ff8f80">☠ ${othersDead.map(esc).join('、')} 未能挺过这一天……</p>` : ''}
@@ -535,7 +584,7 @@ function showEnd() {
     <p class="muted" style="text-align:center;margin:0">只有在 ${R.totalDays} 天内平安返回大本营的队伍才计入成绩 · 黄金每块 ${R.items.gold.value} · 古玉每件 ${R.items.relic.value}</p>
     <table class="rank"><tr><th>名次</th><th style="text-align:left">队伍</th><th>资金</th><th>黄金</th><th>古玉</th><th>最终成绩</th></tr>${rows}</table>
     ${wrow ? `<h3 style="text-align:center;color:var(--sand);margin:16px 0 0;font-size:14px">本局天气剧本</h3><div class="end-weather">${wrow}</div>` : ''}
-    ${g.regional ? '<p class="muted" style="text-align:center;margin:14px 0 0">本局各地天气不同：关闭此窗口后，点击顶部天气条上的任意一天，即可在地图上回看当天各地的天气。</p>' : ''}
+    ${g.regional ? `<p class="muted" style="text-align:center;margin:14px 0 0">本局${g.weatherMode === 'type' ? '同类地形天气相同、不同地形各异' : '各地天气不同'}：关闭此窗口后，点击顶部天气条上的任意一天，即可在地图上回看当天各地的天气。</p>` : ''}
     <div class="end-actions">${st.me.isHost ? '<button class="btn gold" data-act="lobby">↺ 返回大厅再来一局</button>' : ''}<button class="btn ghost" data-close>查看地图</button></div>`;
   $('#modal-end').classList.add('show');
   if (mine && mine.status === 'finished' && mine.score > 0) sound.victory(); else sound.mystery();
@@ -579,7 +628,8 @@ function rulesHTML(R) {
   <tr><td>${SC.storm.water}</td><td>${SC.storm.food}</td><td>使用指南针：可按计划前进（消耗一次指南针）</td></tr>
   <tr><td rowspan="2">高温沙暴</td><td>${C.hot.water}</td><td>${C.hot.food}</td><td>使用帐篷：原地扎营</td></tr>
   <tr><td>${SC.hotstorm.water}</td><td>${SC.hotstorm.food}</td><td>使用指南针：可按计划前进</td></tr></table>
-  <ul>${R.regionalWeather ? '<li><b>各地天气不同</b>：本局同一天每个位置的天气各自随机，队伍按<b>当天出发时所在格子</b>的天气消耗与行动；老人会透露未来几天<b>各地</b>的天气，点击顶部天气条即可在地图上查看。</li>' : ''}
+  <ul>${R.weatherMode === 'type' ? '<li><b>同类地形天气相同</b>：本局同一天所有沙漠的天气一样、所有村庄一样、所有绿洲一样……不同类型的地形各自随机。队伍按<b>当天出发时所在格子</b>的天气消耗与行动；老人会透露未来几天<b>各类地形</b>的天气，点击顶部天气条即可在地图上查看。</li>'
+    : R.regionalWeather ? '<li><b>各地天气不同</b>：本局同一天每个位置的天气各自随机，队伍按<b>当天出发时所在格子</b>的天气消耗与行动；老人会透露未来几天<b>各地</b>的天气，点击顶部天气条即可在地图上查看。</li>' : ''}
   <li>遭遇沙尘暴时<b>既没有帐篷也没有指南针</b>，全队被黄沙掩埋。</li>
   <li>计划前进时可选择优先使用指南针或帐篷；计划停留则优先使用帐篷。沙暴中无法挖金。</li>
   <li>每天<b>先消耗、后补给</b>：当天的水或食物不足以支付消耗，全队葬身沙海。</li>

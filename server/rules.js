@@ -50,7 +50,9 @@ const DEFAULT_RULES = {
 
   weatherWeights: { sunny: 46, hot: 26, storm: 16, hotstorm: 12 },
   customWeather: '',        // 主持人自定义天气序列，如「晴晴热暴晴…」，留空随机（设置后全图天气统一按剧本）
-  regionalWeather: false,   // 各地天气不同：同一天每个格子的天气独立随机
+  // 天气分布：global 全图统一 | type 同类地形相同（所有沙漠一样、所有村庄一样…）| tile 每个位置各不相同
+  weatherMode: 'global',
+  regionalWeather: false,   // 由 weatherMode 推导：非 global 时为 true（各地天气不同）
 
   dayTimer: 120,            // 每天决策时限（秒，0 = 不限时，等待全部队伍确认）
   showOtherTeams: true,     // 地图上显示其他队伍的位置
@@ -79,8 +81,12 @@ const BOOL_FIELDS = [
   ['showOtherTeams', '显示其他队伍位置'],
   ['dieWhenShort', '物资不足即失败'],
   ['tombHarshEveryOtherDay', '王陵隔天恶劣天气'],
-  ['regionalWeather', '各地天气不同（同一天不同位置随机）'],
 ];
+// 下拉选项：[path, label, [[value, text], ...]]
+const SELECT_FIELDS = [
+  ['weatherMode', '天气分布', [['global', '全图统一（经典）'], ['type', '同类地形天气相同'], ['tile', '每个位置各不相同']]],
+];
+const WEATHER_MODES = SELECT_FIELDS[0][2].map(o => o[0]);
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function getPath(o, p) { return p.split('.').reduce((a, k) => (a == null ? a : a[k]), o); }
@@ -101,6 +107,10 @@ function buildRules(overrides = {}) {
     setPath(r, p, x);
   }
   for (const [p] of BOOL_FIELDS) if (typeof overrides[p] === 'boolean') setPath(r, p, overrides[p]);
+  for (const [p, , opts] of SELECT_FIELDS) if (opts.some(o => o[0] === overrides[p])) setPath(r, p, overrides[p]);
+  // 兼容旧设置：regionalWeather: true 视为「每个位置各不相同」
+  if (overrides.weatherMode === undefined && overrides.regionalWeather === true) r.weatherMode = 'tile';
+  r.regionalWeather = r.weatherMode !== 'global';
   if (typeof overrides.customWeather === 'string') r.customWeather = overrides.customWeather.slice(0, 200);
   return r;
 }
@@ -110,6 +120,7 @@ function flattenSettings(rules) {
   const o = {};
   for (const [p] of SETTING_FIELDS) o[p] = getPath(rules, p);
   for (const [p] of BOOL_FIELDS) o[p] = getPath(rules, p);
+  for (const [p] of SELECT_FIELDS) o[p] = getPath(rules, p);
   o.customWeather = rules.customWeather;
   return o;
 }
@@ -133,4 +144,4 @@ function parseCustomWeather(str) {
 const WCODE = { sunny: 'S', hot: 'H', storm: 'T', hotstorm: 'X' };
 const WDECODE = { S: 'sunny', H: 'hot', T: 'storm', X: 'hotstorm' };
 
-module.exports = { WCODE, WDECODE, WEATHER, DEFAULT_RULES, SETTING_FIELDS, BOOL_FIELDS, buildRules, flattenSettings, parseCustomWeather };
+module.exports = { WCODE, WDECODE, WEATHER, WEATHER_MODES, DEFAULT_RULES, SETTING_FIELDS, BOOL_FIELDS, SELECT_FIELDS, buildRules, flattenSettings, parseCustomWeather };

@@ -85,15 +85,28 @@ class Game {
     this.tombWeather = [null];
     for (let d = 1; d <= N; d++) this.tombWeather.push(harsh(this.weather[d], d));
 
-    // 各地天气不同：每个可通行格子各自一串随机天气（王陵、大本营规则照旧）
+    // 各地天气不同（王陵、大本营规则照旧）：
+    //   tile —— 每个可通行格子各自一串随机天气
+    //   type —— 同一类地形共用一串随机天气（所有沙漠一样、所有村庄一样……）
     this.tileWeather = null;
+    this.typeWeather = null;
     if (this.rules.regionalWeather) {
       const M = this.map, cells = Array(M.cols * M.rows).fill('.');
+      const byType = this.rules.weatherMode === 'type';
+      const finalize = (type, sr) => {
+        const out = [null];
+        for (let d = 1; d <= N; d++) out.push(type === 'base' && this.rules.baseAlwaysSunny ? 'sunny' : type === 'tomb' ? harsh(sr[d], d) : sr[d]);
+        return out;
+      };
+      if (byType) this.typeWeather = {};
       const perTile = [];
       for (let r = 0; r < M.rows; r++) for (let c = 0; c < M.cols; c++) {
         if (!M.passable(c, r)) continue;
-        const type = M.typeAt(c, r), sr = series();
-        perTile.push([r * M.cols + c, d => type === 'base' && this.rules.baseAlwaysSunny ? 'sunny' : type === 'tomb' ? harsh(sr[d], d) : sr[d]]);
+        const type = M.typeAt(c, r);
+        let sr;
+        if (byType) sr = this.typeWeather[type] = this.typeWeather[type] || finalize(type, series());
+        else sr = finalize(type, series());
+        perTile.push([r * M.cols + c, d => sr[d]]);
       }
       this.tileWeather = [null];
       for (let d = 1; d <= N; d++) {
@@ -102,6 +115,14 @@ class Game {
         this.tileWeather.push(row.join(''));
       }
     }
+  }
+
+  /** 同类地形模式下某天各类地形的天气 { desert: 'sunny', village: 'hot', ... } */
+  _typesOn(day) {
+    if (!this.typeWeather) return null;
+    const o = {};
+    for (const [k, sr] of Object.entries(this.typeWeather)) o[k] = sr[day];
+    return o;
   }
 
   weatherAt(pos, day) {
@@ -366,7 +387,7 @@ class Game {
       t.journal.push(res);
     }
 
-    this.lastResults = { day, weather: this.weather[day], tombWeather: this.tombWeather[day], regional: !!this.tileWeather, results };
+    this.lastResults = { day, weather: this.weather[day], tombWeather: this.tombWeather[day], regional: !!this.tileWeather, mode: this.rules.weatherMode, types: this._typesOn(day), results };
     this.publicLog.push(...dayLog);
 
     // 推进日期
@@ -460,10 +481,10 @@ class Game {
       (ended || omniscient || t.id === viewerTeamId) ? this.privateTeam(t) : this.publicTeam(t, this.rules.showOtherTeams));
     const past = [];
     const tw = this.tileWeather;
-    for (let d = 1; d < this.day && d <= this.rules.totalDays; d++) past.push({ day: d, w: this.weather[d], tomb: this.tombWeather[d], ...(tw ? { map: tw[d] } : {}) });
+    for (let d = 1; d < this.day && d <= this.rules.totalDays; d++) past.push({ day: d, w: this.weather[d], tomb: this.tombWeather[d], ...(tw ? { map: tw[d] } : {}), ...(this.typeWeather ? { types: this._typesOn(d) } : {}) });
     const view = {
       day: Math.min(this.day, this.rules.totalDays), rawDay: this.day, phase: this.phase,
-      regional: !!tw, weatherHistory: past, teams, publicLog: this.publicLog.slice(-60),
+      regional: !!tw, weatherMode: this.rules.weatherMode, weatherHistory: past, teams, publicLog: this.publicLog.slice(-60),
     };
     if (ended || omniscient) view.fullWeather = { desert: this.weather, tomb: this.tombWeather, ...(tw ? { map: tw } : {}) };
     return view;

@@ -129,6 +129,11 @@ class Client {
     await A.req({ t: 'settings', settings: { totalDays: 10, customWeather: '晴暴晴晴晴晴晴晴晴晴', dayTimer: 0 } });
     assert.strictEqual(A.state.room.settings.totalDays, 10);
     await assert.rejects(B.req({ t: 'settings', settings: { totalDays: 30 } }), /主持人/);
+    await A.req({ t: 'settings', settings: { weatherMode: 'type' } });
+    assert.strictEqual(A.state.room.settings.weatherMode, 'type');
+    assert.strictEqual(A.state.rules.regionalWeather, true);
+    await A.req({ t: 'settings', settings: { weatherMode: 'global' } });
+    assert.strictEqual(A.state.rules.regionalWeather, false);
     await A.req({ t: 'start' });
     assert.strictEqual(A.state.room.phase, 'playing');
     console.log('  ✓ 建房、加入、组队、主持人设置、开始游戏');

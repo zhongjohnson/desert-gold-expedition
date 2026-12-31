@@ -156,7 +156,8 @@
         <span class="st">${TSTATUS[t.status] || t.status}${t.endDay ? ` · 第${t.endDay}天` : ''}</span>
         ${t.status === 'finished' ? `<span class="sc">${t.score}</span>` : g.status === 'playing' ? `<span class="st">💰${t.money} · 金${t.gold}</span>` : ''}
         <div class="mem">${t.members.map(esc).join('、') || '（无成员）'}${t.reason && t.status !== 'finished' ? ` · ${esc(t.reason)}` : ''}</div></div>`).join('');
-      const opts = [g.options?.regionalWeather ? '各地天气不同' : '', g.options?.customWeather ? '自定义天气' : '', g.options?.dayTimer ? `每日 ${g.options.dayTimer} 秒` : '不限时'].filter(Boolean).join(' · ');
+      const wm = g.options?.weatherMode || (g.options?.regionalWeather ? 'tile' : 'global');
+      const opts = [{ type: '同类地形天气相同', tile: '每个位置天气不同' }[wm] || '', g.options?.customWeather ? '自定义天气' : '', g.options?.dayTimer ? `每日 ${g.options.dayTimer} 秒` : '不限时'].filter(Boolean).join(' · ');
       return `<tr><td class="num">#${g.id}</td><td><b>${esc(g.room)}</b></td>
         <td><span class="tag ${g.status}">${GSTATUS[g.status]}</span><div class="small muted">第 ${g.day}/${g.totalDays} 天</div>${g.note ? `<div class="mem">${esc(g.note)}</div>` : ''}</td>
         <td>${esc(g.map)}<div class="mem">${esc(opts)}</div></td><td>${esc(g.host)}</td><td>${teams}${g.spectators?.length ? `<div class="mem">观战：${g.spectators.map(esc).join('、')}</div>` : ''}</td>
