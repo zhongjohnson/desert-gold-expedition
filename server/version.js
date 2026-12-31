@@ -4,6 +4,7 @@ const { execSync } = require('child_process');
 const pkg = require('../package.json');
 
 const CHANGELOG = [
+  { version: '1.2.1', date: '2026-12-31', items: ['首页底部新增访问计数（累计访问次数与访客数）'] },
   { version: '1.2.0', date: '2026-12-31', items: [
     '天气分布改为三选一：全图统一 / 同类地形天气相同 / 每个位置各不相同',
     '新增「同类地形天气相同」：同一天所有沙漠一样、所有村庄一样……不同地形各自随机，每日结算会列出各类地形的天气',

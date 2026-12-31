@@ -1,6 +1,6 @@
 {
   "name": "desert-gold-expedition",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "沙海金途 —— 基于沙漠掘金沙盘规则的多人在线网页游戏",
   "main": "server.js",
   "scripts": {

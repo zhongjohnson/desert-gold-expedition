@@ -56,6 +56,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--gold); box-shado
 .home-links { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }
 .conn-state { font-size: 12px; color: var(--muted); }
 .ver-tag { font-size: 12px; color: var(--muted); }
+.visit-count { margin-top: 10px; text-align: center; font-size: 11px; color: rgba(196, 165, 124, .6); letter-spacing: .5px; opacity: 0; transition: opacity .6s; pointer-events: none; }
+.visit-count.show { opacity: 1; pointer-events: auto; }
+.visit-count i { font-style: normal; }
+.visit-count span { color: rgba(243, 212, 154, .8); font-variant-numeric: tabular-nums; }
 .ver-tag:empty { display: none; }
 .conn-state.on::before { content: "●"; color: var(--green); margin-right: 4px; }
 .conn-state.off::before { content: "●"; color: var(--red); margin-right: 4px; }

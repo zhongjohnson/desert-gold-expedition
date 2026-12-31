@@ -57,6 +57,31 @@ const S = {
   prevInv: null, prevPhase: null, lastDayMsg: null, overlayDay: null,
 };
 
+/* ---------------------------- 访问计数 ---------------------------- */
+// 使用 Vercount（免费、免注册，https://vercount.one）按域名统计浏览量与访客数。
+// 本机与局域网地址不加载（否则会和所有人的 localhost 共用一个计数），加 ?counter=1 可强制开启以便测试。
+// 脚本拿到数据后会填进两个 span；拿到数字才显示，最多等 20 秒，失败则保持隐藏。
+(function watchVisitCount() {
+  const box = $('#visit-count'); if (!box) return;
+  const h = location.hostname;
+  const local = h === 'localhost' || h.endsWith('.localhost') || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?$)/.test(h);
+  if (local && !/[?&]counter=1\b/.test(location.search)) return;
+  const sc = document.createElement('script');
+  sc.src = 'https://events.vercount.one/js'; sc.defer = true;
+  document.head.appendChild(sc);
+  const pv = $('#vercount_value_site_pv'), uv = $('#vercount_value_site_uv');
+  const ok = el => /^\d[\d,]*$/.test(el.textContent.trim());
+  const check = () => {
+    if (ok(pv)) box.classList.add('show');
+    $('#visit-count .uv-part').classList.toggle('hidden', !ok(uv));
+    return ok(pv) && ok(uv);
+  };
+  const mo = new MutationObserver(() => { if (check()) mo.disconnect(); });
+  mo.observe(box, { childList: true, subtree: true, characterData: true });
+  setTimeout(() => mo.disconnect(), 20000);
+  check();
+})();
+
 /* ---------------------------- 网络 ---------------------------- */
 let ws = null, retry = 0;
 function connect() {
